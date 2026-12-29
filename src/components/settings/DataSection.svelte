@@ -142,7 +142,9 @@
 <div class="flex flex-wrap items-center justify-between gap-2">
 	<div class="min-w-0">
 		<p class="text-[13px] font-medium">Export data</p>
-		<p class="text-xs text-muted-foreground">Save all data as JSON, or tasks as CSV/Markdown</p>
+		<p class="text-xs text-muted-foreground">
+			Save all data (including templates) as JSON, or tasks as CSV/Markdown
+		</p>
 	</div>
 	<div class="flex shrink-0 items-center gap-1.5">
 		<Select.Root type="single" bind:value={exportFormat}>
@@ -174,7 +176,8 @@
 	<div class="min-w-0">
 		<p class="text-[13px] font-medium">Import data</p>
 		<p class="text-xs text-muted-foreground">
-			Restore from a previously exported JSON file. This will replace all current data.
+			Restore projects, tasks, templates and labels from a previously exported JSON file. This will
+			replace all current data.
 		</p>
 	</div>
 	<Button
@@ -196,7 +199,8 @@
 		<div class="min-w-0">
 			<p class="text-[13px] font-medium text-destructive">Delete all data</p>
 			<p class="text-xs text-muted-foreground">
-				Permanently delete all projects, tasks, labels and attachments. This cannot be undone.
+				Permanently delete all projects, tasks, templates, labels and attachments. This cannot be
+				undone.
 			</p>
 		</div>
 		<Dialog.Root bind:open={resetOpen}>

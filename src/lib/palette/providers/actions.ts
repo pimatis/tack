@@ -4,12 +4,13 @@ import { createBackup } from '$lib/backup/backup.service';
 import { checkForUpdate } from '$lib/updater/update.service';
 import { create, togglePin } from '$lib/repositories/task.repository';
 import { setTaskLabels } from '$lib/repositories/label.repository';
+import { createTaskFromTemplate } from '$lib/repositories/template.repository';
 import { parseQuickAdd, type ParsedQuickAdd } from '$lib/quickadd/parse';
 import { priorityConfig } from '$lib/task/constants';
 import { recurrenceLabel } from '$lib/task/recurrence';
 import { goHomeThenDispatch, goThenDispatch, matches, shortcutHint } from '../utils';
 import type { PaletteContext, PaletteItem, PaletteProvider } from '../types';
-import type { TaskPriority } from '$lib/types/task';
+import type { Task, TaskPriority } from '$lib/types/task';
 
 function buildItems(): PaletteItem[] {
 	return [
@@ -28,6 +29,13 @@ function buildItems(): PaletteItem[] {
 			hint: shortcutHint('new-project', 'N'),
 			keywords: 'create add',
 			run: () => goHomeThenDispatch('open-project-dialog')
+		},
+		{
+			id: 'new-template',
+			label: 'New template',
+			icon: 'checklist',
+			keywords: 'template blueprint reusable checklist create add',
+			run: () => goThenDispatch('/templates', 'new-template')
 		},
 		{
 			id: 'toggle-sidebar',
@@ -98,10 +106,24 @@ function findLabel(name: string, ctx: PaletteContext) {
 	);
 }
 
+function findTemplate(name: string, ctx: PaletteContext) {
+	const needle = name.toLowerCase();
+	return ctx.templates.find((template) => {
+		const base = template.name.toLowerCase();
+		return (
+			base === needle || base.replace(/\s+/g, '-') === needle || base.replace(/\s+/g, '') === needle
+		);
+	});
+}
+
 // compact right-side preview of what the line parsed into; unresolved
-// projects/labels are marked so the user sees the miss before hitting enter
+// projects/labels/templates are marked so the user sees the miss before enter
 function quickAddHint(parsed: ParsedQuickAdd, ctx: PaletteContext): string {
 	const parts: string[] = [];
+	if (parsed.templateName) {
+		const template = findTemplate(parsed.templateName, ctx);
+		parts.push(template ? `template ${template.name}` : `@${parsed.templateName}?`);
+	}
 	if (parsed.projectKey) {
 		const project = findProject(parsed, ctx);
 		parts.push(project ? project.prefix : `#${parsed.projectKey}?`);
@@ -127,7 +149,12 @@ function quickAddHint(parsed: ParsedQuickAdd, ctx: PaletteContext): string {
 }
 
 async function runQuickAdd(parsed: ParsedQuickAdd, query: string, ctx: PaletteContext) {
-	const title = parsed.title || query;
+	const template = parsed.templateName ? findTemplate(parsed.templateName, ctx) : undefined;
+	if (parsed.templateName && !template) {
+		toast.error(`No template matches "@${parsed.templateName}"`);
+		return;
+	}
+	const title = parsed.title || template?.name || query;
 	const project = findProject(parsed, ctx);
 	if (parsed.projectKey && !project) {
 		toast.error(`No project matches "#${parsed.projectKey}"`);
@@ -141,27 +168,47 @@ async function runQuickAdd(parsed: ParsedQuickAdd, query: string, ctx: PaletteCo
 		if (!label) missing.push(name);
 	}
 	try {
-		let task = await create({
-			title,
-			projectId: project?.id ?? null,
-			status: getSettings().defaultStatus,
-			priority: (parsed.priority ?? getSettings().defaultPriority) as TaskPriority,
-			dueDate: parsed.dueDate,
-			endDate: parsed.endDate,
-			reminderAt: parsed.reminderAt,
-			recurrenceRule: parsed.recurrenceRule,
-			estimateMinutes: parsed.estimateMinutes
-		});
-		if (labelIds.length) {
-			await setTaskLabels(task.id, labelIds);
-			task.labelIds = labelIds;
+		let task;
+		if (template) {
+			task = await createTaskFromTemplate(template, {
+				title,
+				projectId: project?.id ?? null,
+				status: getSettings().defaultStatus,
+				priority: parsed.priority !== null ? (parsed.priority as TaskPriority) : undefined,
+				dueDate: parsed.dueDate,
+				endDate: parsed.endDate,
+				reminderAt: parsed.reminderAt,
+				recurrenceRule: parsed.recurrenceRule,
+				estimateMinutes: parsed.estimateMinutes !== null ? parsed.estimateMinutes : undefined,
+				labelIds
+			});
+		} else {
+			task = await create({
+				title,
+				projectId: project?.id ?? null,
+				status: getSettings().defaultStatus,
+				priority: (parsed.priority ?? getSettings().defaultPriority) as TaskPriority,
+				dueDate: parsed.dueDate,
+				endDate: parsed.endDate,
+				reminderAt: parsed.reminderAt,
+				recurrenceRule: parsed.recurrenceRule,
+				estimateMinutes: parsed.estimateMinutes
+			});
+			if (labelIds.length) {
+				await setTaskLabels(task.id, labelIds);
+				task.labelIds = labelIds;
+			}
 		}
 		if (parsed.pinned) task = (await togglePin(task.id)) ?? task;
 		// insert into the open task list immediately instead of waiting for the
 		// db file watcher to round-trip a db-changed event
 		window.dispatchEvent(new CustomEvent('task-created', { detail: task }));
 		toast.success(
-			missing.length ? `Task created, unknown labels: ${missing.join(', ')}` : 'Task created',
+			missing.length
+				? `Task created, unknown labels: ${missing.join(', ')}`
+				: template
+					? `Task created from "${template.name}"`
+					: 'Task created',
 			{
 				action: {
 					label: 'Undo',
@@ -187,9 +234,11 @@ export const actionsProvider: PaletteProvider = {
 		// directly; alt+enter falls back to the full dialog with just the title
 		if (query) {
 			const parsed = parseQuickAdd(query);
+			const template = parsed.templateName ? findTemplate(parsed.templateName, ctx) : undefined;
+			const previewTitle = parsed.title || template?.name || query;
 			items.push({
 				id: 'quick-add',
-				label: `Create task "${parsed.title || query}"`,
+				label: `Create task "${previewTitle}"`,
 				icon: 'compose',
 				hint: quickAddHint(parsed, ctx),
 				noRecent: true,
@@ -200,20 +249,25 @@ export const actionsProvider: PaletteProvider = {
 						label: 'Open in dialog',
 						// carries every parsed field into the dialog, not just the title
 						run: () => {
-							const labelIds = parsed.labelNames
-								.map((n) => findLabel(n, ctx)?.id)
-								.filter((id): id is string => !!id);
+							const labelIds = [
+								...(template?.labelIds ?? []),
+								...parsed.labelNames
+									.map((n) => findLabel(n, ctx)?.id)
+									.filter((id): id is string => !!id)
+							];
 							goHomeThenDispatch('open-task-dialog', {
-								title: parsed.title || query,
+								title: previewTitle,
+								description: template?.description ?? undefined,
 								projectId: findProject(parsed, ctx)?.id,
-								priority: parsed.priority ?? undefined,
+								priority: parsed.priority ?? template?.priority ?? undefined,
 								dueDate: parsed.dueDate,
 								endDate: parsed.endDate,
 								reminderAt: parsed.reminderAt,
 								recurrenceRule: parsed.recurrenceRule,
-								estimateMinutes: parsed.estimateMinutes,
-								labelIds: labelIds.length ? labelIds : undefined
-							});
+								estimateMinutes: parsed.estimateMinutes ?? template?.estimateMinutes ?? undefined,
+								labelIds: labelIds.length ? [...new Set(labelIds)] : undefined,
+								subtaskTitles: template?.subtasks.map((subtask) => subtask.title)
+							} as Partial<Task> & { subtaskTitles?: string[] });
 						}
 					}
 				],

@@ -1,4 +1,5 @@
 use super::label;
+use super::template;
 use crate::db::*;
 use crate::quickadd;
 use crate::recurrence;
@@ -148,7 +149,7 @@ fn fts_query(query: &str) -> String {
 }
 
 // "90", "90m", "1h", "1h30m", "1.5h" -> minutes; empty clears the estimate
-fn parse_estimate(value: &str) -> Result<Option<i64>> {
+pub(crate) fn parse_estimate(value: &str) -> Result<Option<i64>> {
     let v: String = value
         .trim()
         .to_lowercase()
@@ -397,7 +398,7 @@ pub fn create(
 // shared insert for `create` and `add`: assigns the per-project number, writes
 // the row and logs the activity. returns (id, number, created_at)
 #[allow(clippy::too_many_arguments)]
-fn insert_task(
+pub(crate) fn insert_task(
     conn: &Connection,
     title: &str,
     project_id: Option<&str>,
@@ -444,9 +445,21 @@ fn insert_task(
 pub fn add(conn: &Connection, json: bool, text: &str, dry_run: bool) -> Result<()> {
     let now = Local::now();
     let parsed = quickadd::parse(text, now.date_naive(), now.time());
-    if parsed.title.is_empty() {
-        return Err("Nothing to create: no title text left after parsing".to_string());
-    }
+    let template = match parsed.template_name.as_deref() {
+        Some(key) => Some(
+            template::load_by_input(conn, key)
+                .map_err(|_| format!("No template matches '@{}'", key))?,
+        ),
+        None => None,
+    };
+    let title = if parsed.title.is_empty() {
+        match &template {
+            Some(t) => t.name.clone(),
+            None => return Err("Nothing to create: no title text left after parsing".to_string()),
+        }
+    } else {
+        parsed.title.clone()
+    };
 
     let project_id = match parsed.project_key.as_deref() {
         Some(key) => Some(
@@ -488,19 +501,39 @@ pub fn add(conn: &Connection, json: bool, text: &str, dry_run: bool) -> Result<(
             })
     });
     let status = get_default_status(conn);
-    let priority = parsed
-        .priority
-        .unwrap_or_else(|| get_default_priority(conn));
+    let priority = parsed.priority.unwrap_or_else(|| {
+        template
+            .as_ref()
+            .map(|t| t.priority)
+            .unwrap_or_else(|| get_default_priority(conn))
+    });
+    let estimate_minutes = parsed
+        .estimate_minutes
+        .or_else(|| template.as_ref().and_then(|t| t.estimate_minutes));
     let due_date = parsed.due_date.map(|d| d.format("%Y-%m-%d").to_string());
     let end_date = parsed.end_date.map(|d| d.format("%Y-%m-%d").to_string());
+    let mut all_label_ids: Vec<String> = template
+        .as_ref()
+        .map(|t| t.label_ids.clone())
+        .unwrap_or_default();
+    for label_id in &label_ids {
+        if !all_label_ids.contains(label_id) {
+            all_label_ids.push(label_id.clone());
+        }
+    }
 
     if dry_run {
         let out = json!({
             "action": "task_add_dry_run",
-            "label_ids": label_ids,
+            "template": template.as_ref().map(|t| t.name.clone()),
+            "subtasks": template
+                .as_ref()
+                .map(|t| t.subtask_titles.clone())
+                .unwrap_or_default(),
+            "label_ids": all_label_ids,
             "missing_labels": missing,
             "task": {
-                "title": parsed.title,
+                "title": title,
                 "status": status,
                 "priority": priority,
                 "project_id": project_id,
@@ -508,7 +541,7 @@ pub fn add(conn: &Connection, json: bool, text: &str, dry_run: bool) -> Result<(
                 "end_date": end_date,
                 "reminder_at": reminder_at,
                 "recurrence_rule": parsed.recurrence,
-                "estimate_minutes": parsed.estimate_minutes,
+                "estimate_minutes": estimate_minutes,
                 "pinned": parsed.pinned,
             }
         });
@@ -520,30 +553,62 @@ pub fn add(conn: &Connection, json: bool, text: &str, dry_run: bool) -> Result<(
         return Ok(());
     }
 
-    let (id, number, created) = insert_task(
-        conn,
-        &parsed.title,
-        project_id.as_deref(),
-        None,
-        &status,
-        priority,
-        due_date.as_deref(),
-        end_date.as_deref(),
-        reminder_at.as_deref(),
-        parsed.recurrence.as_deref(),
-        None,
-        parsed.estimate_minutes,
-        parsed.pinned,
-    )?;
+    let (id, number, created, assignee) = if let Some(tpl) = &template {
+        let created = template::instantiate(
+            conn,
+            tpl,
+            template::InstantiateOptions {
+                title: Some(&title),
+                project_id: project_id.as_deref(),
+                status: &status,
+                priority: parsed.priority,
+                due_date: due_date.as_deref(),
+                end_date: end_date.as_deref(),
+                reminder_at: reminder_at.as_deref(),
+                recurrence_rule: parsed.recurrence.as_deref(),
+                estimate_minutes: parsed.estimate_minutes,
+                extra_label_ids: &label_ids,
+                assign_self: true,
+                pinned: parsed.pinned,
+            },
+        )?;
+        all_label_ids = created.label_ids.clone();
+        (
+            created.id,
+            created.number,
+            created.created_at,
+            created.assignee,
+        )
+    } else {
+        let (id, number, created) = insert_task(
+            conn,
+            &title,
+            project_id.as_deref(),
+            None,
+            &status,
+            priority,
+            due_date.as_deref(),
+            end_date.as_deref(),
+            reminder_at.as_deref(),
+            parsed.recurrence.as_deref(),
+            None,
+            estimate_minutes,
+            parsed.pinned,
+        )?;
 
-    if !label_ids.is_empty() {
-        label::set_labels(conn, &id, &label_ids)?;
-    }
+        if !label_ids.is_empty() {
+            label::set_labels(conn, &id, &label_ids)?;
+        }
 
-    // a detected harness claims what it adds
-    if let Some(name) = agent_name() {
-        set_assignee(conn, &id, Some(name))?;
-    }
+        // a detected harness claims what it adds
+        let assignee = if let Some(name) = agent_name() {
+            set_assignee(conn, &id, Some(name))?;
+            Some(name.to_string())
+        } else {
+            None
+        };
+        (id, number, created, assignee)
+    };
 
     if json {
         println!(
@@ -551,10 +616,15 @@ pub fn add(conn: &Connection, json: bool, text: &str, dry_run: bool) -> Result<(
             serde_json::to_string_pretty(&json!({
                 "success": true,
                 "action": "task_created",
+                "template": template.as_ref().map(|t| t.name.clone()),
+                "subtasks": template
+                    .as_ref()
+                    .map(|t| t.subtask_titles.clone())
+                    .unwrap_or_default(),
                 "task": {
                     "id": id,
                     "number": number,
-                    "title": parsed.title,
+                    "title": title,
                     "status": status,
                     "priority": priority,
                     "due_date": due_date,
@@ -563,17 +633,21 @@ pub fn add(conn: &Connection, json: bool, text: &str, dry_run: bool) -> Result<(
                     "recurrence_rule": parsed.recurrence,
                     "project_id": project_id,
                     "pinned": parsed.pinned,
-                    "estimate_minutes": parsed.estimate_minutes,
-                    "assignee": agent_name(),
+                    "estimate_minutes": estimate_minutes,
+                    "assignee": assignee,
                     "created_at": created,
                 },
-                "label_ids": label_ids,
+                "label_ids": all_label_ids,
                 "missing_labels": missing,
             }))
             .map_err(|e| e.to_string())?
         );
     } else {
-        println!("Created task: #{} - {}", number, parsed.title);
+        if let Some(tpl) = &template {
+            println!("Created task from template '{}': #{} - {}", tpl.name, number, title);
+        } else {
+            println!("Created task: #{} - {}", number, title);
+        }
         println!("ID: {}", id);
         println!("Status: {}", status_label(&status));
         println!("Priority: {}", priority_label(priority));
@@ -1285,7 +1359,7 @@ pub fn update(
 
 // write the assignee and log who owns the task now; shared by create,
 // update, assign and unassign
-fn set_assignee(conn: &Connection, id: &str, name: Option<&str>) -> Result<()> {
+pub(crate) fn set_assignee(conn: &Connection, id: &str, name: Option<&str>) -> Result<()> {
     let old: Option<String> = conn
         .query_row(
             "SELECT assignee FROM tasks WHERE id = ?1",

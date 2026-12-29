@@ -3,6 +3,7 @@
 	import { findAll as findAllTasks, findTrashed } from '$lib/repositories/task.repository';
 	import { findAll as findAllProjects } from '$lib/repositories/project.repository';
 	import { findAll as findAllLabels } from '$lib/repositories/label.repository';
+	import { findAll as findAllTemplates } from '$lib/repositories/template.repository';
 	import * as Command from '$lib/components/ui/command/index.js';
 	import * as Collapsible from '$lib/components/ui/collapsible/index.js';
 	import { getShortcutRegistry } from '$lib/shortcuts/index.js';
@@ -15,18 +16,24 @@
 	import StatusIcon from './task/StatusIcon.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 
-	// ">" actions, "#" projects, "@" labels, "?" filters; everything else
-	// searches all providers at once
+	// ">" actions, "#" projects, "@" labels/templates, "?" filters; everything
+	// else searches all providers at once
 	const PREFIX_SCOPES: Record<string, string[]> = {
 		'>': ['actions'],
 		'#': ['projects', 'actions'],
-		'@': ['labels'],
+		'@': ['actions', 'templates', 'labels'],
 		'?': ['filters']
 	};
 
 	let open = $state(false);
 	let query = $state('');
-	let ctx = $state<PaletteContext>({ tasks: [], projects: [], labels: [], trash: [] });
+	let ctx = $state<PaletteContext>({
+		tasks: [],
+		projects: [],
+		labels: [],
+		templates: [],
+		trash: []
+	});
 	let results = $state<Record<string, PaletteItem[]>>({});
 	let highlighted = $state('');
 
@@ -53,16 +60,18 @@
 
 	async function loadData() {
 		try {
-			const [tasks, projects, labels, trash] = await Promise.all([
+			const [tasks, projects, labels, templates, trash] = await Promise.all([
 				findAllTasks(),
 				findAllProjects(),
 				findAllLabels(),
+				findAllTemplates().catch(() => []),
 				findTrashed()
 			]);
 			ctx = {
 				tasks,
 				projects,
 				labels,
+				templates,
 				trash,
 				refresh: () => void loadData(),
 				resolve: resolveItem
@@ -105,9 +114,10 @@
 			async () => {
 				const entries = await Promise.all(
 					activeProviders.map(async (provider) => {
-						// quick-add needs the "#" sigil back to parse "#wrk ..." as a
-						// project token; other providers keep the stripped query
-						const providerQuery = prefix === '#' && provider.id === 'actions' ? raw : q;
+						// quick-add needs the "#" or "@" sigil back to parse project
+						// and template tokens; other providers keep the stripped query
+						const providerQuery =
+							(prefix === '#' || prefix === '@') && provider.id === 'actions' ? raw : q;
 						const items = await provider.search(providerQuery, c, scoped);
 						return [provider.id, items] as const;
 					})
@@ -213,13 +223,13 @@
 	bind:value={highlighted}
 	shouldFilter={false}
 	title="Search"
-	description="Search tasks, projects, filters, themes and settings"
+	description="Search tasks, templates, projects, filters, themes and settings"
 	showCloseButton={false}
 	class="top-[12%]! w-[calc(100vw-2rem)]! max-w-[560px]! sm:top-[18%]"
 >
 	<Command.Input
 		bind:value={query}
-		placeholder="Search everything... (> actions · # projects · @ labels · ? filters)"
+		placeholder="Search everything... (> actions · # projects · @ labels & templates · ? filters)"
 		onkeydown={handleKeydown}
 	/>
 	<Command.List class="max-h-[60vh] sm:max-h-[400px]">

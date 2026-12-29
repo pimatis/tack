@@ -20,6 +20,12 @@ struct ExportData {
     taskRelations: Vec<HashMap<String, serde_json::Value>>,
     #[serde(default)]
     savedViews: Vec<HashMap<String, serde_json::Value>>,
+    #[serde(default)]
+    taskTemplates: Vec<HashMap<String, serde_json::Value>>,
+    #[serde(default)]
+    templateSubtasks: Vec<HashMap<String, serde_json::Value>>,
+    #[serde(default)]
+    templateLabels: Vec<HashMap<String, serde_json::Value>>,
     exportedAt: String,
 }
 
@@ -84,6 +90,9 @@ pub fn export(conn: &Connection, json: bool, output_path: &str, format: &str) ->
         // tolerant: older dbs may lack these tables
         taskRelations: query_all(conn, "task_relations", "*").unwrap_or_default(),
         savedViews: query_all(conn, "saved_views", "*").unwrap_or_default(),
+        taskTemplates: query_all(conn, "task_templates", "*").unwrap_or_default(),
+        templateSubtasks: query_all(conn, "template_subtasks", "*").unwrap_or_default(),
+        templateLabels: query_all(conn, "template_labels", "*").unwrap_or_default(),
         exportedAt: now_iso(),
     };
 
@@ -106,7 +115,10 @@ pub fn export(conn: &Connection, json: bool, output_path: &str, format: &str) ->
             + data.attachments.len()
             + data.activityLog.len()
             + data.taskRelations.len()
-            + data.savedViews.len();
+            + data.savedViews.len()
+            + data.taskTemplates.len()
+            + data.templateSubtasks.len()
+            + data.templateLabels.len();
         println!("Exported {} records to {}", total, path);
     }
     Ok(())
@@ -176,6 +188,46 @@ pub fn import(conn: &Connection, json: bool, file_path: &str) -> Result<()> {
         .map_err(|e| format!("Failed to import task label: {}", e))?;
     }
 
+    for t in &data.taskTemplates {
+        conn.execute(
+            "INSERT INTO task_templates (id, name, description, priority, estimate_minutes, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                get_str(t, "id"),
+                get_str(t, "name"),
+                get_opt_str(t, "description"),
+                get_int(t, "priority"),
+                t.get("estimate_minutes").and_then(|v| v.as_i64()),
+                get_str(t, "created_at"),
+                get_str(t, "updated_at"),
+            ],
+        )
+        .map_err(|e| format!("Failed to import template: {}", e))?;
+    }
+
+    for s in &data.templateSubtasks {
+        conn.execute(
+            "INSERT INTO template_subtasks (id, template_id, title, sort_order, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                get_str(s, "id"),
+                get_str(s, "template_id"),
+                get_str(s, "title"),
+                get_int(s, "sort_order"),
+                get_str(s, "created_at"),
+            ],
+        )
+        .map_err(|e| format!("Failed to import template subtask: {}", e))?;
+    }
+
+    for tl in &data.templateLabels {
+        conn.execute(
+            "INSERT OR IGNORE INTO template_labels (template_id, label_id) VALUES (?1, ?2)",
+            params![get_str(tl, "template_id"), get_str(tl, "label_id")],
+        )
+        .map_err(|e| format!("Failed to import template label: {}", e))?;
+    }
+
     for s in &data.subtasks {
         conn.execute(
             "INSERT INTO subtasks (id, task_id, title, completed, sort_order, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -215,7 +267,10 @@ pub fn import(conn: &Connection, json: bool, file_path: &str) -> Result<()> {
         + data.attachments.len()
         + data.activityLog.len()
         + data.taskRelations.len()
-        + data.savedViews.len();
+        + data.savedViews.len()
+        + data.taskTemplates.len()
+        + data.templateSubtasks.len()
+        + data.templateLabels.len();
     if json {
         println!(
             "{}",
@@ -238,6 +293,9 @@ pub fn reset(conn: &Connection, json: bool) -> Result<()> {
         "activity_log",
         "task_labels",
         "task_attachments",
+        "template_labels",
+        "template_subtasks",
+        "task_templates",
         "subtasks",
         "tasks",
         "labels",

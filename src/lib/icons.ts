@@ -44,6 +44,7 @@ export const ICONS = {
 	magic: 'auto-fix-high',
 	menu: 'menu',
 	minus: 'remove',
+	more: 'more-horiz',
 	notification: 'notifications',
 	'paint-brush': 'brush',
 	palette: 'palette',

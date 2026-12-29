@@ -5,6 +5,8 @@
 	import type { Project } from '$lib/types/project';
 	import { findAll } from '$lib/repositories/project.repository';
 	import { bulkUpdateProject, startTimer, stopTimer } from '$lib/repositories/task.repository';
+	import { saveTaskAsTemplate } from '$lib/repositories/template.repository';
+	import { toast } from 'svelte-sonner';
 	import { issueId } from '$lib/task/utils';
 	import { getSettings } from '$lib/stores/settings';
 	import Icon from '$lib/components/Icon.svelte';
@@ -44,6 +46,17 @@
 		const checkbox = task.status === 'done' ? '[x]' : task.status === 'canceled' ? '[-]' : '[ ]';
 		const line = `- ${checkbox} **${issueId(task, projects, getSettings())}** ${task.title}`;
 		void navigator.clipboard.writeText(line);
+	}
+
+	async function saveAsTemplate() {
+		try {
+			const { template, updated } = await saveTaskAsTemplate(task.id);
+			toast.success(
+				updated ? `Template "${template.name}" updated` : `Saved template "${template.name}"`
+			);
+		} catch {
+			toast.error('Failed to save template');
+		}
 	}
 </script>
 
@@ -96,6 +109,10 @@
 	<DropdownMenu.Item onclick={copyAsMarkdown}>
 		<Icon icon="copy" size={16} />
 		Copy as Markdown
+	</DropdownMenu.Item>
+	<DropdownMenu.Item onclick={() => void saveAsTemplate()}>
+		<Icon icon="checklist" size={16} />
+		Save as template
 	</DropdownMenu.Item>
 	<DropdownMenu.Separator />
 	<DropdownMenu.Item onclick={() => onDuplicate(task.id)}>

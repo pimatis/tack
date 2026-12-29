@@ -3,9 +3,12 @@
 	import { parseQuickAdd } from '$lib/quickadd/parse';
 	import { create as createAttachment } from '$lib/repositories/attachment.repository';
 	import { setTaskLabels } from '$lib/repositories/label.repository';
+	import { findAll as findTemplates } from '$lib/repositories/template.repository';
+	import { create as createSubtask } from '$lib/repositories/subtask.repository';
 	import type { Label } from '$lib/types/label';
 	import type { Project } from '$lib/types/project';
 	import type { Task, TaskPriority, TaskStatus } from '$lib/types/task';
+	import type { TaskTemplate } from '$lib/types/template';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import PriorityIcon from './PriorityIcon.svelte';
 	import StatusIcon from './StatusIcon.svelte';
@@ -43,7 +46,7 @@
 		initialTitle?: string | null;
 		initialParentId?: string | null;
 		// full prefill payload (palette quick-add alt+enter)
-		initial?: Partial<Task> | null;
+		initial?: (Partial<Task> & { subtaskTitles?: string[] }) | null;
 		onCreated?: (task: Task) => void;
 		onLabelCreated?: (label: Label) => void;
 		onLabelUpdated?: (label: Label) => void;
@@ -76,6 +79,8 @@
 	let estimateText = $state('');
 	let assigneeText = $state('');
 	let knownAssignees = $state<string[]>([]);
+	let templates = $state<TaskTemplate[]>([]);
+	let pendingSubtaskTitles = $state<string[]>([]);
 	let selectedLabelIds = $state<string[]>([]);
 	let parsedPinned = $state(false);
 	let lastParsedKey = '';
@@ -87,6 +92,7 @@
 		const key = JSON.stringify([
 			parsed.title,
 			parsed.projectKey,
+			parsed.templateName,
 			parsed.labelNames,
 			parsed.priority,
 			parsed.pinned,
@@ -113,6 +119,27 @@
 					pr.name.toLowerCase() === parsed.projectKey
 			);
 			if (p) projectId = p.id;
+		}
+		if (parsed.templateName) {
+			const needle = parsed.templateName;
+			const template = templates.find((item) => {
+				const base = item.name.toLowerCase();
+				return (
+					base === needle ||
+					base.replace(/\s+/g, '-') === needle ||
+					base.replace(/\s+/g, '') === needle
+				);
+			});
+			if (template) {
+				if (!parsed.title.trim()) title = template.name;
+				if (!description.trim() && template.description) description = template.description;
+				if (parsed.priority == null) priority = String(template.priority);
+				if (parsed.estimateMinutes == null && template.estimateMinutes != null)
+					estimateText = `${template.estimateMinutes}m`;
+				if (template.labelIds.length)
+					selectedLabelIds = [...new Set([...selectedLabelIds, ...template.labelIds])];
+				pendingSubtaskTitles = template.subtasks.map((subtask) => subtask.title);
+			}
 		}
 		if (parsed.labelNames.length) {
 			const ids = parsed.labelNames
@@ -167,8 +194,10 @@
 		title = initialTitle ?? '';
 		parsedPinned = false;
 		lastParsedKey = '';
+		pendingSubtaskTitles = initial?.subtaskTitles ?? [];
 		if (!initial) return;
 		if (initial.title) title = initial.title;
+		if (initial.description) description = initial.description;
 		if (initial.dueDate) dueDate = initial.dueDate;
 		if (initial.endDate) endDate = initial.endDate;
 		if (initial.reminderAt) reminderAt = initial.reminderAt;
@@ -186,6 +215,9 @@
 	$effect(() => {
 		if (!open) return;
 		void findAssignees().then((a) => (knownAssignees = a));
+		void findTemplates()
+			.then((list) => (templates = list))
+			.catch(() => {});
 	});
 
 	// draft autosave: a dialog closed without submitting keeps its fields in
@@ -274,6 +306,7 @@
 		createMore = false;
 		attachments = [];
 		selectedLabelIds = [];
+		pendingSubtaskTitles = [];
 		previewMode = false;
 	}
 
@@ -380,6 +413,9 @@
 			if (selectedLabelIds.length > 0) {
 				await setTaskLabels(task.id, selectedLabelIds);
 			}
+			for (const subtaskTitle of pendingSubtaskTitles) {
+				await createSubtask(task.id, subtaskTitle);
+			}
 
 			if (parsedPinned) task = (await togglePin(task.id)) ?? task;
 
@@ -390,6 +426,7 @@
 				error = null;
 				attachments = [];
 				selectedLabelIds = [];
+				pendingSubtaskTitles = [];
 				dueDate = '';
 				endDate = '';
 				recurrenceRule = '';
@@ -495,6 +532,33 @@
 						/>
 					{/if}
 				</section>
+
+				{#if pendingSubtaskTitles.length > 0}
+					<section>
+						<div class="flex items-center justify-between pb-1">
+							<span class="text-[11px] font-medium text-muted-foreground/60">
+								Subtasks from template · {pendingSubtaskTitles.length}
+							</span>
+							<button
+								type="button"
+								class="text-[11px] text-muted-foreground/60 transition-colors hover:text-foreground"
+								onclick={() => (pendingSubtaskTitles = [])}
+							>
+								Remove
+							</button>
+						</div>
+						<div
+							class="flex flex-col gap-0.5 rounded-lg border border-border/60 bg-muted/20 px-3 py-2"
+						>
+							{#each pendingSubtaskTitles as subtaskTitle, i (i)}
+								<div class="flex items-center gap-2 text-[12px] text-foreground/80">
+									<Icon icon="circle-outline" size={12} class="shrink-0 text-muted-foreground/50" />
+									<span class="truncate">{subtaskTitle}</span>
+								</div>
+							{/each}
+						</div>
+					</section>
+				{/if}
 
 				{#if attachments.length > 0}
 					<div class="flex flex-wrap gap-2">

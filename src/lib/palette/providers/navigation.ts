@@ -13,6 +13,13 @@ function buildItems(): PaletteItem[] {
 			run: () => goto('/')
 		},
 		{
+			id: 'templates',
+			label: 'Templates',
+			icon: 'checklist',
+			keywords: 'templates blueprints reusable checklists page go to',
+			run: () => goto('/templates')
+		},
+		{
 			id: 'stats',
 			label: 'Stats',
 			icon: 'chart',

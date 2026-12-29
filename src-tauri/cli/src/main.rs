@@ -51,6 +51,11 @@ enum Commands {
         #[command(subcommand)]
         action: LabelAction,
     },
+    /// Manage task templates (reusable subtasks, labels and estimates)
+    Template {
+        #[command(subcommand)]
+        action: TemplateAction,
+    },
     /// Manage attachments
     Attachment {
         #[command(subcommand)]
@@ -567,6 +572,59 @@ enum LabelAction {
 }
 
 #[derive(Subcommand)]
+enum TemplateAction {
+    /// List all templates
+    List,
+    /// Show one template with its subtasks and labels
+    Show { name: String },
+    /// Create a template from scratch
+    Create {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long, help = "Priority 0-4 (0=none, 1=urgent, 2=high, 3=medium, 4=low)")]
+        priority: Option<i32>,
+        #[arg(long, help = "Estimate: 90m, 2h, 1h30m")]
+        estimate: Option<String>,
+        #[arg(long = "label", help = "Label name or id; repeat for multiple")]
+        labels: Vec<String>,
+        #[arg(long = "subtask", help = "Subtask title; repeat for multiple")]
+        subtasks: Vec<String>,
+    },
+    /// Save an existing task's subtasks, labels and estimate as a template
+    Save {
+        task: String,
+        #[arg(long, help = "Template name (defaults to the task title)")]
+        name: Option<String>,
+    },
+    /// Create a task or project from a template
+    Apply {
+        name: String,
+        #[arg(long, help = "Override the created task title")]
+        title: Option<String>,
+        #[arg(long, help = "Target project id for the new task")]
+        project: Option<String>,
+        #[arg(long, help = "Target project prefix for the new task")]
+        project_prefix: Option<String>,
+        #[arg(long, help = "Create a new project from the template instead of a task")]
+        as_project: bool,
+        #[arg(long, help = "Project prefix when using --as-project (auto-generated when omitted)")]
+        prefix: Option<String>,
+        #[arg(long, help = "Due date (YYYY-MM-DD)")]
+        due_date: Option<String>,
+        #[arg(long, help = "End date (YYYY-MM-DD)")]
+        end_date: Option<String>,
+        #[arg(long, help = "Override template priority 0-4")]
+        priority: Option<i32>,
+        #[arg(long, help = "Override template estimate: 90m, 2h, 1h30m")]
+        estimate: Option<String>,
+    },
+    /// Delete a template
+    Delete { name: String },
+}
+
+#[derive(Subcommand)]
 enum AttachmentAction {
     /// Add a file attachment to a task
     Add {
@@ -907,6 +965,58 @@ fn main() {
                 commands::label::assign(&conn, json, &task, &parse_ids(&labels))
             }
             LabelAction::Show { task } => commands::label::show(&conn, json, &task),
+        },
+        Commands::Template { action } => match action {
+            TemplateAction::List => commands::template::list(&conn, json),
+            TemplateAction::Show { name } => commands::template::show(&conn, json, &name),
+            TemplateAction::Create {
+                name,
+                description,
+                priority,
+                estimate,
+                labels,
+                subtasks,
+            } => commands::template::create(
+                &conn,
+                json,
+                &name,
+                description.as_deref(),
+                priority.unwrap_or(0),
+                estimate.as_deref(),
+                &labels,
+                &subtasks,
+            ),
+            TemplateAction::Save { task, name } => {
+                commands::template::save(&conn, json, &task, name.as_deref())
+            }
+            TemplateAction::Apply {
+                name,
+                title,
+                project,
+                project_prefix,
+                as_project,
+                prefix,
+                due_date,
+                end_date,
+                priority,
+                estimate,
+            } => commands::template::apply(
+                &conn,
+                json,
+                &name,
+                commands::template::ApplyArgs {
+                    title: title.as_deref(),
+                    project: project.as_deref(),
+                    project_prefix: project_prefix.as_deref(),
+                    as_project,
+                    prefix: prefix.as_deref(),
+                    due_date: due_date.as_deref(),
+                    end_date: end_date.as_deref(),
+                    priority,
+                    estimate: estimate.as_deref(),
+                },
+            ),
+            TemplateAction::Delete { name } => commands::template::delete(&conn, json, &name),
         },
         Commands::Attachment { action } => match action {
             AttachmentAction::Add { task, file } => {

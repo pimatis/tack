@@ -290,6 +290,11 @@ fn run_migrations(conn: &Connection) -> Result<()> {
             "create_agents_table",
             include_str!("../../migrations/026_agents.sql"),
         ),
+        (
+            27,
+            "create_task_templates",
+            include_str!("../../migrations/027_task_templates.sql"),
+        ),
     ];
 
     let known: std::collections::HashSet<i64> =

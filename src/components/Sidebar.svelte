@@ -1110,6 +1110,27 @@
 					<Button
 						{...props}
 						variant="ghost"
+						href="/templates"
+						size={collapsed ? 'icon-sm' : 'default'}
+						class={collapsed
+							? iconBtnClass
+							: 'w-full justify-start gap-2 px-2 py-1.5 text-[13px] ' + navIdleClass}
+						aria-label="Templates"
+						onclick={closeMobile}
+					>
+						<Icon icon="checklist" size={15} class="shrink-0 text-muted-foreground" />
+						{#if !collapsed}<span>Templates</span>{/if}
+					</Button>
+				{/snippet}
+			</Tooltip.Trigger>
+			{#if collapsed}<Tooltip.Content side="right">Templates</Tooltip.Content>{/if}
+		</Tooltip.Root>
+		<Tooltip.Root>
+			<Tooltip.Trigger>
+				{#snippet child({ props })}
+					<Button
+						{...props}
+						variant="ghost"
 						href="/stats"
 						size={collapsed ? 'icon-sm' : 'default'}
 						class={collapsed

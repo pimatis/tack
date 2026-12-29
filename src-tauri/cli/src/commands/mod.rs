@@ -8,5 +8,6 @@ pub mod project;
 pub mod settings;
 pub mod subtask;
 pub mod task;
+pub mod template;
 pub mod stats;
 pub mod ui;

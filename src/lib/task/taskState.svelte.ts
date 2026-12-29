@@ -102,7 +102,7 @@ export class TaskPageState {
 	createDueDate = $state<string | null>(null);
 	createInitialTitle = $state<string | null>(null);
 	// full prefill payload from the palette's quick-add alt+enter path
-	createInitial = $state<Partial<Task> | null>(null);
+	createInitial = $state<(Partial<Task> & { subtaskTitles?: string[] }) | null>(null);
 	createParentId = $state<string | null>(null);
 	savedViews = $state<SavedView[]>([]);
 	statusFilters = $state<Set<TaskStatus>>(new Set());
@@ -856,7 +856,9 @@ export class TaskPageState {
 	init() {
 		const openDialog = (event: Event) => {
 			// the palette's "Create task '<query>'" item prefills the title
-			const detail = (event as CustomEvent<Partial<Task>>).detail;
+			const detail = (
+				event as CustomEvent<(Partial<Task> & { subtaskTitles?: string[] }) | undefined>
+			).detail;
 			this.createInitial = detail ?? null;
 			this.createInitialTitle = detail?.title ?? null;
 			this.createParentId = detail?.parentId ?? null;

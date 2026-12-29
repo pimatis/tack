@@ -13,6 +13,8 @@
 		downloadAttachment
 	} from '$lib/repositories/attachment.repository';
 	import { setTaskLabels, findLabelIdsByTaskId } from '$lib/repositories/label.repository';
+	import { save as saveTemplate } from '$lib/repositories/template.repository';
+	import { toast } from 'svelte-sonner';
 	import {
 		findByTaskId as findSubtasks,
 		create as createSubtask,
@@ -126,6 +128,7 @@
 	let relationType = $state<RelationType>('relates');
 	let error = $state<string | null>(null);
 	let submitting = $state(false);
+	let savingTemplate = $state(false);
 	let previewMode = $state(false);
 	let titleRef = $state<HTMLInputElement | null>(null);
 	let fileInput = $state<HTMLInputElement | null>(null);
@@ -659,6 +662,35 @@
 		}
 	}
 
+	async function handleSaveAsTemplate() {
+		if (!task || !title.trim()) {
+			error = 'Title is required';
+			return;
+		}
+		if (estimateText.trim() && parseEstimate(estimateText) === null) {
+			error = 'Invalid estimate (try 90m, 2h or 1h30m)';
+			return;
+		}
+		savingTemplate = true;
+		try {
+			const { template, updated } = await saveTemplate({
+				name: title.trim(),
+				description: description.trim() || null,
+				priority: Number(priority) as TaskPriority,
+				estimateMinutes: parseEstimate(estimateText),
+				subtasks: subtasks.map((subtask) => subtask.title),
+				labelIds: selectedLabelIds
+			});
+			toast.success(
+				updated ? `Template "${template.name}" updated` : `Saved template "${template.name}"`
+			);
+		} catch {
+			error = 'Failed to save template';
+		} finally {
+			savingTemplate = false;
+		}
+	}
+
 	async function handleSubmit() {
 		if (!task || !title.trim()) {
 			error = 'Title is required';
@@ -829,6 +861,28 @@
 						{prefix}-{task.number}
 					</span>
 					<div class="flex items-center gap-0.5">
+						<Tooltip.Root>
+							<Tooltip.Trigger>
+								{#snippet child({ props })}
+									<Button
+										{...props}
+										variant="ghost"
+										size="icon-sm"
+										class="text-muted-foreground hover:text-foreground"
+										aria-label="Save as template"
+										disabled={savingTemplate}
+										onclick={() => void handleSaveAsTemplate()}
+									>
+										{#if savingTemplate}
+											<Spinner class="size-4" />
+										{:else}
+											<Icon icon="copy" size={15} />
+										{/if}
+									</Button>
+								{/snippet}
+							</Tooltip.Trigger>
+							<Tooltip.Content side="bottom">Save as template</Tooltip.Content>
+						</Tooltip.Root>
 						<Tooltip.Root>
 							<Tooltip.Trigger>
 								{#snippet child({ props })}

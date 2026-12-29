@@ -189,13 +189,13 @@
 			{
 				tab: 'data',
 				label: 'Export data',
-				description: 'Save all projects, tasks and labels as a JSON file',
+				description: 'Save all projects, tasks, templates and labels as a JSON file',
 				keywords: ['json', 'save', 'file']
 			},
 			{
 				tab: 'data',
 				label: 'Import data',
-				description: 'Load projects, tasks and labels from a JSON file',
+				description: 'Load projects, tasks, templates and labels from a JSON file',
 				keywords: ['json', 'load', 'file', 'restore']
 			},
 			{

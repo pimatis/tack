@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 pub struct Parsed {
     pub title: String,
     pub project_key: Option<String>,
+    pub template_name: Option<String>,
     pub label_names: Vec<String>,
     pub priority: Option<i32>,
     pub pinned: bool,
@@ -459,6 +460,11 @@ pub fn parse(input: &str, today: NaiveDate, now: NaiveTime) -> Parsed {
             i += 1;
             continue;
         }
+        if let Some(name) = t.strip_prefix('@').filter(|s| !s.is_empty()) {
+            out.template_name = Some(name.to_string());
+            i += 1;
+            continue;
+        }
         if let Some(name) = t.strip_prefix('+').filter(|s| !s.is_empty()) {
             out.label_names.push(name.to_string());
             i += 1;
@@ -618,5 +624,21 @@ mod tests {
         assert_eq!(p.title, "meet at home");
         assert_eq!(p.due_date, None);
         assert_eq!(p.reminder, None);
+    }
+
+    #[test]
+    fn template_token() {
+        let p = parse("Quarterly audit @release-checklist #work !high", today(), now());
+        assert_eq!(p.title, "Quarterly audit");
+        assert_eq!(p.template_name.as_deref(), Some("release-checklist"));
+        assert_eq!(p.project_key.as_deref(), Some("work"));
+        assert_eq!(p.priority, Some(2));
+    }
+
+    #[test]
+    fn template_only_line() {
+        let p = parse("@weekly-review", today(), now());
+        assert_eq!(p.title, "");
+        assert_eq!(p.template_name.as_deref(), Some("weekly-review"));
     }
 }

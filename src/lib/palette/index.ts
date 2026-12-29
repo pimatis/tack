@@ -1,6 +1,7 @@
 import type { PaletteProvider } from './types';
 import { recentProvider } from './providers/recent';
 import { actionsProvider } from './providers/actions';
+import { templatesProvider } from './providers/templates';
 import { tasksProvider } from './providers/tasks';
 import { trashProvider } from './providers/trash';
 import { projectsProvider } from './providers/projects';
@@ -13,6 +14,7 @@ import { navigationProvider } from './providers/navigation';
 export const paletteProviders: PaletteProvider[] = [
 	recentProvider,
 	actionsProvider,
+	templatesProvider,
 	tasksProvider,
 	trashProvider,
 	projectsProvider,

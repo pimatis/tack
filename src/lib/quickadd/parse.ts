@@ -8,6 +8,7 @@ import langs from './langs.json';
 // recognized tokens:
 //   #key                       project (prefix or name, case-insensitive)
 //   +name                      label (existing label name)
+//   @name                      template (name or hyphenated name, case-insensitive)
 //   !urgent !high ... !p0..p4  priority (localized words in langs.json)
 //   !pin !pinned               pin the task
 //   ~90m ~2h ~1h30m ~90        estimate in minutes
@@ -27,6 +28,7 @@ import langs from './langs.json';
 export type ParsedQuickAdd = {
 	title: string;
 	projectKey: string | null;
+	templateName: string | null;
 	labelNames: string[];
 	priority: number | null;
 	pinned: boolean;
@@ -231,6 +233,7 @@ export function parseQuickAdd(input: string, now: Date = new Date()): ParsedQuic
 	const result: ParsedQuickAdd = {
 		title: '',
 		projectKey: null,
+		templateName: null,
 		labelNames: [],
 		priority: null,
 		pinned: false,
@@ -375,6 +378,11 @@ export function parseQuickAdd(input: string, now: Date = new Date()): ParsedQuic
 
 		if (t.startsWith('#') && t.length > 1) {
 			result.projectKey = t.slice(1);
+			i += 1;
+			continue;
+		}
+		if (t.startsWith('@') && t.length > 1) {
+			result.templateName = t.slice(1);
 			i += 1;
 			continue;
 		}

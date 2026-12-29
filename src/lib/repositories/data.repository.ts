@@ -11,6 +11,9 @@ export type ExportData = {
 	activityLog: unknown[];
 	taskRelations?: unknown[];
 	savedViews?: unknown[];
+	taskTemplates?: unknown[];
+	templateSubtasks?: unknown[];
+	templateLabels?: unknown[];
 	exportedAt: string;
 };
 
@@ -25,7 +28,10 @@ export async function exportAll(): Promise<ExportData> {
 		attachments,
 		activityLog,
 		taskRelations,
-		savedViews
+		savedViews,
+		taskTemplates,
+		templateSubtasks,
+		templateLabels
 	] = await Promise.all([
 		db.select<unknown[]>('SELECT * FROM projects'),
 		db.select<unknown[]>('SELECT * FROM tasks'),
@@ -37,7 +43,10 @@ export async function exportAll(): Promise<ExportData> {
 		),
 		db.select<unknown[]>('SELECT * FROM activity_log'),
 		db.select<unknown[]>('SELECT * FROM task_relations').catch(() => [] as unknown[]),
-		db.select<unknown[]>('SELECT * FROM saved_views').catch(() => [] as unknown[])
+		db.select<unknown[]>('SELECT * FROM saved_views').catch(() => [] as unknown[]),
+		db.select<unknown[]>('SELECT * FROM task_templates').catch(() => [] as unknown[]),
+		db.select<unknown[]>('SELECT * FROM template_subtasks').catch(() => [] as unknown[]),
+		db.select<unknown[]>('SELECT * FROM template_labels').catch(() => [] as unknown[])
 	]);
 
 	return {
@@ -50,6 +59,9 @@ export async function exportAll(): Promise<ExportData> {
 		activityLog,
 		taskRelations,
 		savedViews,
+		taskTemplates,
+		templateSubtasks,
+		templateLabels,
 		exportedAt: new Date().toISOString()
 	};
 }
@@ -61,6 +73,9 @@ export async function resetDatabase(): Promise<void> {
 		'task_relations',
 		'task_labels',
 		'task_attachments',
+		'template_labels',
+		'template_subtasks',
+		'task_templates',
 		'subtasks',
 		'saved_views',
 		'tasks',
@@ -183,6 +198,40 @@ export async function importData(data: ExportData): Promise<void> {
 		await db.execute(
 			'INSERT INTO saved_views (id, name, filters, sort_order, created_at) VALUES ($1, $2, $3, $4, $5)',
 			[row.id, row.name, row.filters, row.sort_order ?? 0, row.created_at]
+		);
+	}
+
+	for (const t of data.taskTemplates ?? []) {
+		const row = t as Record<string, unknown>;
+		await db.execute(
+			`INSERT INTO task_templates (id, name, description, priority, estimate_minutes, created_at, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			[
+				row.id,
+				row.name,
+				row.description ?? null,
+				row.priority ?? 0,
+				row.estimate_minutes ?? null,
+				row.created_at,
+				row.updated_at
+			]
+		);
+	}
+
+	for (const s of data.templateSubtasks ?? []) {
+		const row = s as Record<string, unknown>;
+		await db.execute(
+			`INSERT INTO template_subtasks (id, template_id, title, sort_order, created_at)
+			 VALUES ($1, $2, $3, $4, $5)`,
+			[row.id, row.template_id, row.title, row.sort_order ?? 0, row.created_at]
+		);
+	}
+
+	for (const tl of data.templateLabels ?? []) {
+		const row = tl as Record<string, unknown>;
+		await db.execute(
+			'INSERT OR IGNORE INTO template_labels (template_id, label_id) VALUES ($1, $2)',
+			[row.template_id, row.label_id]
 		);
 	}
 }
