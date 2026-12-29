@@ -13,6 +13,7 @@ import {
 } from '$lib/repositories/activity.repository';
 import {
 	nextOccurrence,
+	parseRecurrence,
 	addDaysIso,
 	addDaysTimestamp,
 	recurrenceLabel
@@ -448,10 +449,33 @@ async function isAncestorOf(taskId: string, candidateParent: string): Promise<bo
 // keeps the series linked and stops the same date from spawning twice when a
 // task is checked done again
 async function spawnNextOccurrence(parent: Task): Promise<Task | null> {
+	const parsed = parseRecurrence(parent.recurrenceRule);
+	if (!parsed) return null;
+
+	const db = await getDb();
+	if (parsed.count) {
+		const rows = await db.select<{ total: number }[]>(
+			`WITH RECURSIVE ancestors(id) AS (
+				SELECT id FROM tasks WHERE id = $1
+				UNION
+				SELECT t.recurrence_parent_id FROM tasks t
+				JOIN ancestors a ON t.id = a.id
+				WHERE t.recurrence_parent_id IS NOT NULL
+			), chain(id) AS (
+				SELECT id FROM ancestors
+				UNION
+				SELECT t.id FROM tasks t JOIN chain c ON t.recurrence_parent_id = c.id
+			)
+			SELECT COUNT(*) AS total FROM tasks
+			WHERE id IN (SELECT id FROM chain) AND deleted_at IS NULL`,
+			[parent.id]
+		);
+		if ((rows[0]?.total ?? 0) >= parsed.count) return null;
+	}
+
 	const next = nextOccurrence(parent.recurrenceRule, parent.dueDate);
 	if (!next) return null;
 
-	const db = await getDb();
 	const existing = await db.select<{ id: string }[]>(
 		`SELECT id FROM tasks WHERE recurrence_parent_id = $1 AND due_date = $2 AND deleted_at IS NULL`,
 		[parent.id, next.dueDate]

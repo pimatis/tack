@@ -278,7 +278,7 @@ enum TaskAction {
         reminder: Option<String>,
         #[arg(
             long,
-            help = "Repeat schedule: daily, weekly:<mon..sun|1-7>, monthly:<1-31>"
+            help = "Repeat schedule: daily[:<n>], weekly[:<n>]:<mon..sun|1-7,list/range>, monthly[:<n>]:<1-31|last-business|business:<1-23>>, optional ;until=YYYY-MM-DD or ;count=N"
         )]
         repeat: Option<String>,
         #[arg(long)]
@@ -357,7 +357,7 @@ enum TaskAction {
         reminder: Option<String>,
         #[arg(
             long,
-            help = "Repeat schedule: daily, weekly:<mon..sun|1-7>, monthly:<1-31>; use empty string to clear"
+            help = "Repeat schedule: daily[:<n>], weekly[:<n>]:<mon..sun|1-7,list/range>, monthly[:<n>]:<1-31|last-business|business:<1-23>>, optional ;until=YYYY-MM-DD or ;count=N; use empty string to clear"
         )]
         repeat: Option<String>,
         #[arg(long, help = "Parent task id or number; empty clears")]

@@ -1,4 +1,4 @@
-import { isoDate } from '$lib/task/recurrence';
+import { isoDate, parseRecurrence, serializeRecurrence } from '$lib/task/recurrence';
 import langs from './langs.json';
 
 // natural language quick-add parser, mirrored by the cli port in
@@ -17,12 +17,18 @@ import langs from './langs.json';
 //   <next> <weekday|week|month>  due date pushed one step further (gelecek)
 //   <in> <N><unit|d|w|m>       due date N units out ("in 3 days", "in 3d")
 //   <on|by|due> <date>         due date
-//   <end|until> <date>         end date
+//   <end|until> <date>         end date; with a recurrence rule it becomes the
+//                              rule's end date ("until" / "kadar")
+//   <date> <end>               same, for suffix forms like "2026-12-31'e kadar"
 //   HH:MM, 3pm, 3:45pm, 18h30, <at> <time>   reminder; lands on the due date
 //                              when one was given, else today (or tomorrow
 //                              once the time has already passed)
 //   daily weekly monthly weekly:N monthly:N   recurrence rule (storage format)
 //   <every> <day|week|month|weekday|1-31>     same, natural form
+//   <every> <N> <days|weeks|months> [<day>...]  interval rules ("her 2 haftada bir pazartesi")
+//   <every> <weekday>[, <weekday>]*           multiple weekdays or ranges (pzt-cum)
+//   <month> <last> <business day> | <month> <N>. <business day>  monthly business rules
+//   <N> <times|kez|tekrar> (after a rule)     repeat count, optionally "... sonra"
 // anything unrecognized stays in the title. quoted terms above ("next", "in",
 // "every" ...) come from the merged vocabulary, not a fixed language.
 export type ParsedQuickAdd = {
@@ -57,6 +63,16 @@ type LangVocab = {
 	end?: string[];
 	due?: string[];
 	at?: string[];
+	weekdayAll?: string[];
+	businessDay?: string[];
+	last?: string[];
+	ordinals?: Record<string, number>;
+	countUnits?: string[];
+	after?: string[];
+	conjunction?: string[];
+	of?: string[];
+	article?: string[];
+	filler?: string[];
 	namedTimes?: Record<string, number>;
 	rules?: Partial<Record<RuleKind, string[]>>;
 	priorities?: Record<string, string[]>;
@@ -74,9 +90,19 @@ const EVERY = new Set<string>();
 const END = new Set<string>();
 const DUE = new Set<string>();
 const AT = new Set<string>();
+const WEEKDAY_ALL = new Set<string>();
+const BUSINESS_DAY = new Set<string>();
+const LAST = new Set<string>();
+const COUNT_UNITS = new Set<string>();
+const AFTER = new Set<string>();
+const CONJUNCTION = new Set<string>();
+const OF = new Set<string>();
+const ARTICLE = new Set<string>();
+const FILLER = new Set<string>();
 const UNITS = new Map<string, 'd' | 'w' | 'm'>();
 const NAMED_TIMES = new Map<string, number>();
 const RULE_WORDS = new Map<string, RuleKind>();
+const ORDINALS = new Map<string, number>();
 const PRIORITIES = new Map<string, number>();
 const PIN = new Set<string>();
 
@@ -92,12 +118,22 @@ for (const lang of Object.values(langs as unknown as Record<string, LangVocab>))
 	lang.end?.forEach((w) => END.add(w));
 	lang.due?.forEach((w) => DUE.add(w));
 	lang.at?.forEach((w) => AT.add(w));
+	lang.weekdayAll?.forEach((w) => WEEKDAY_ALL.add(w));
+	lang.businessDay?.forEach((w) => BUSINESS_DAY.add(w));
+	lang.last?.forEach((w) => LAST.add(w));
+	lang.countUnits?.forEach((w) => COUNT_UNITS.add(w));
+	lang.after?.forEach((w) => AFTER.add(w));
+	lang.conjunction?.forEach((w) => CONJUNCTION.add(w));
+	lang.of?.forEach((w) => OF.add(w));
+	lang.article?.forEach((w) => ARTICLE.add(w));
+	lang.filler?.forEach((w) => FILLER.add(w));
 	lang.day?.forEach((w) => UNITS.set(w, 'd'));
 	lang.week?.forEach((w) => UNITS.set(w, 'w'));
 	lang.month?.forEach((w) => UNITS.set(w, 'm'));
 	for (const [w, mins] of Object.entries(lang.namedTimes ?? {})) NAMED_TIMES.set(w, mins);
 	for (const [kind, words] of Object.entries(lang.rules ?? {}))
 		for (const w of words ?? []) RULE_WORDS.set(w, kind as RuleKind);
+	for (const [word, value] of Object.entries(lang.ordinals ?? {})) ORDINALS.set(word, value);
 	for (const [p, words] of Object.entries(lang.priorities ?? {}))
 		for (const w of words ?? []) PRIORITIES.set(w, Number(p));
 	lang.pin?.forEach((w) => PIN.add(w));
@@ -126,10 +162,330 @@ function isoWeekday(date: Date): number {
 	return date.getDay() === 0 ? 7 : date.getDay();
 }
 
+function uniqueSorted(values: number[]): number[] {
+	return [...new Set(values)].sort((a, b) => a - b);
+}
+
+function dailyRule(interval: number): string {
+	return interval <= 1 ? 'daily' : `daily:${interval}`;
+}
+
+function weeklyRule(interval: number, days: number[]): string {
+	const list = uniqueSorted(days).join(',');
+	return interval <= 1 ? `weekly:${list}` : `weekly:${interval}:${list}`;
+}
+
+function monthlyRule(interval: number, target: string): string {
+	return interval <= 1 ? `monthly:${target}` : `monthly:${interval}:${target}`;
+}
+
+// vocabulary matching ignores sentence punctuation around a word
+function cleanWord(token: string): string {
+	return token
+		.toLowerCase()
+		.replace(/^[,;]+/, '')
+		.replace(/[,;.]+$/, '');
+}
+
+function matchPhrase(
+	tokens: string[],
+	start: number,
+	phrases: Set<string>
+): { length: number } | null {
+	if (!phrases.size) return null;
+	const max = Math.min(3, tokens.length - start);
+	for (let length = max; length >= 1; length--) {
+		const candidate = tokens
+			.slice(start, start + length)
+			.map(cleanWord)
+			.join(' ');
+		if (phrases.has(candidate)) return { length };
+	}
+	return null;
+}
+
+function weekdayWord(word: string): number | null {
+	const cleaned = cleanWord(word);
+	const day = WEEKDAYS.get(cleaned);
+	return day ?? null;
+}
+
+function parseWeekdaySpec(token: string): number[] | null {
+	const raw = token
+		.trim()
+		.replace(/^[,;]+/, '')
+		.replace(/[,;]+$/, '');
+	if (!raw) return null;
+	const days: number[] = [];
+	for (const rawPart of raw.split(',')) {
+		const part = rawPart.trim();
+		if (!part) continue;
+		const sep = part.includes('–') ? '–' : '-';
+		if (part.includes(sep)) {
+			const bits = part.split(sep);
+			if (bits.length !== 2) return null;
+			const start = weekdayWord(bits[0]);
+			const end = weekdayWord(bits[1]);
+			if (!start || !end) return null;
+			if (start <= end) {
+				for (let day = start; day <= end; day++) days.push(day);
+			} else {
+				for (let day = start; day <= 7; day++) days.push(day);
+				for (let day = 1; day <= end; day++) days.push(day);
+			}
+		} else {
+			const day = weekdayWord(part);
+			if (!day) return null;
+			days.push(day);
+		}
+	}
+	const unique = uniqueSorted(days);
+	return unique.length ? unique : null;
+}
+
+function parseWeekdayList(
+	tokens: string[],
+	start: number
+): { days: number[]; next: number } | null {
+	let idx = start;
+	let parsedAny = false;
+	const days: number[] = [];
+	while (idx < tokens.length) {
+		const cleaned = cleanWord(tokens[idx]);
+		if (CONJUNCTION.has(cleaned)) {
+			if (!parsedAny) break;
+			if (idx + 1 >= tokens.length || !parseWeekdaySpec(tokens[idx + 1])) break;
+			idx++;
+			continue;
+		}
+		const spec = parseWeekdaySpec(tokens[idx]);
+		if (!spec) break;
+		days.push(...spec);
+		parsedAny = true;
+		idx++;
+	}
+	return parsedAny ? { days: uniqueSorted(days), next: idx } : null;
+}
+
+function parseOrdinalToken(token: string): number | null {
+	const raw = token.trim().replace(/[,;]+$/, '');
+	const numeric = /^(\d{1,2})(?:\.|(?:st|nd|rd|th)|['’][\p{L}]+)?$/u.exec(raw.toLowerCase());
+	if (numeric) {
+		const value = Number(numeric[1]);
+		return value >= 1 ? value : null;
+	}
+	return ORDINALS.get(cleanWord(raw)) ?? null;
+}
+
+// leading day of a month token, including inflected forms like "15'inde"
+function leadingDay(token: string): number | null {
+	const raw = token.trim().replace(/^[,;]+/, '');
+	const match = /^(\d{1,2})(?:\.|['’][\p{L}]+|[\p{L}]+)?$/u.exec(raw);
+	if (!match) return null;
+	const day = Number(match[1]);
+	return day >= 1 && day <= 31 ? day : null;
+}
+
+function consumeOfMonth(tokens: string[], start: number): number | null {
+	if (start >= tokens.length || !OF.has(cleanWord(tokens[start]))) return null;
+	let idx = start + 1;
+	if (idx < tokens.length && ARTICLE.has(cleanWord(tokens[idx]))) idx++;
+	if (idx < tokens.length && UNITS.get(cleanWord(tokens[idx])) === 'm') return idx + 1;
+	return null;
+}
+
+function matchBusinessRule(
+	tokens: string[],
+	start: number
+): { kind: 'last' | 'business'; nth: number | null; consumed: number } | null {
+	let idx = start;
+	while (idx < tokens.length && ARTICLE.has(cleanWord(tokens[idx]))) idx++;
+	if (idx >= tokens.length) return null;
+	const word = cleanWord(tokens[idx]);
+	if (LAST.has(word)) {
+		const phrase = matchPhrase(tokens, idx + 1, BUSINESS_DAY);
+		if (!phrase) return null;
+		let end = idx + 1 + phrase.length;
+		const trailing = consumeOfMonth(tokens, end);
+		if (trailing) end = trailing;
+		return { kind: 'last', nth: null, consumed: end - start };
+	}
+	const nth = parseOrdinalToken(tokens[idx]);
+	if (nth && nth >= 1 && nth <= 23) {
+		const phrase = matchPhrase(tokens, idx + 1, BUSINESS_DAY);
+		if (!phrase) return null;
+		let end = idx + 1 + phrase.length;
+		const trailing = consumeOfMonth(tokens, end);
+		if (trailing) end = trailing;
+		return { kind: 'business', nth, consumed: end - start };
+	}
+	return null;
+}
+
+function parseMonthAfterUnit(
+	tokens: string[],
+	pos: number,
+	today: Date
+): { target: string; consumed: number; explicit: boolean } {
+	const offsets = [0];
+	if (pos < tokens.length && DUE.has(cleanWord(tokens[pos]))) offsets.push(1);
+	for (const offset of offsets) {
+		const match = matchBusinessRule(tokens, pos + offset);
+		if (match) {
+			return {
+				target: match.kind === 'last' ? 'last-business' : `business:${match.nth}`,
+				consumed: offset + match.consumed,
+				explicit: true
+			};
+		}
+	}
+	for (const offset of offsets) {
+		const index = pos + offset;
+		if (index >= tokens.length) continue;
+		const day = leadingDay(tokens[index]);
+		if (day) {
+			return { target: String(day), consumed: offset + 1, explicit: true };
+		}
+	}
+	return { target: String(today.getDate()), consumed: 0, explicit: false };
+}
+
+function parseWeekAfterUnit(
+	tokens: string[],
+	pos: number
+): { days: number[]; next: number } | null {
+	const direct = parseWeekdayList(tokens, pos);
+	if (direct && direct.days.length) return direct;
+	if (pos < tokens.length && DUE.has(cleanWord(tokens[pos]))) {
+		const afterConnector = parseWeekdayList(tokens, pos + 1);
+		if (afterConnector && afterConnector.days.length) return afterConnector;
+	}
+	return null;
+}
+
+function parseEveryClause(
+	tokens: string[],
+	start: number,
+	today: Date
+): { rule: string; next: number } | null {
+	const j = start + 1;
+	if (j >= tokens.length) return null;
+
+	const weekdayAll = matchPhrase(tokens, j, WEEKDAY_ALL);
+	if (weekdayAll) {
+		return {
+			rule: weeklyRule(1, [1, 2, 3, 4, 5]),
+			next: j + weekdayAll.length
+		};
+	}
+	const businessDayPhrase = matchPhrase(tokens, j, BUSINESS_DAY);
+	if (businessDayPhrase) {
+		return {
+			rule: weeklyRule(1, [1, 2, 3, 4, 5]),
+			next: j + businessDayPhrase.length
+		};
+	}
+	const weekdayList = parseWeekdayList(tokens, j);
+	if (weekdayList && weekdayList.days.length) {
+		return { rule: weeklyRule(1, weekdayList.days), next: weekdayList.next };
+	}
+
+	let interval = 1;
+	let unit: 'd' | 'w' | 'm' | undefined;
+	let unitIndex = -1;
+	const maybeNumber = cleanWord(tokens[j]);
+	if (/^\d+$/.test(maybeNumber)) {
+		const value = Number(maybeNumber);
+		if (value >= 1 && value <= 999 && j + 1 < tokens.length) {
+			const nextUnit = UNITS.get(cleanWord(tokens[j + 1]));
+			if (nextUnit) {
+				interval = value;
+				unit = nextUnit;
+				unitIndex = j + 1;
+			}
+		}
+	}
+	if (!unit) {
+		const bareUnit = UNITS.get(cleanWord(tokens[j]));
+		if (bareUnit) {
+			interval = 1;
+			unit = bareUnit;
+			unitIndex = j;
+		}
+	}
+
+	if (unit && unitIndex >= 0) {
+		let pos = unitIndex + 1;
+		const unitToken = cleanWord(tokens[unitIndex]);
+		const fillerPresent = pos < tokens.length && FILLER.has(cleanWord(tokens[pos]));
+		const inflected = /(da|de|ta|te)$/.test(unitToken);
+
+		if (unit === 'd') {
+			if (fillerPresent && (interval > 1 || inflected)) pos++;
+			return { rule: dailyRule(interval), next: pos };
+		}
+
+		if (unit === 'w') {
+			let match = parseWeekAfterUnit(tokens, pos);
+			let end = match ? match.next : pos;
+			if (!match && fillerPresent) {
+				const afterFiller = parseWeekAfterUnit(tokens, pos + 1);
+				if (afterFiller) {
+					match = afterFiller;
+					end = afterFiller.next;
+				}
+			}
+			if (!match) {
+				const days = [isoWeekday(today)];
+				end = fillerPresent && (interval > 1 || inflected) ? pos + 1 : pos;
+				return { rule: weeklyRule(interval, days), next: end };
+			}
+			return { rule: weeklyRule(interval, match.days), next: end };
+		}
+
+		// monthly: accept the rule after the unit, or after the "bir"/filler word
+		const bases = [pos];
+		if (fillerPresent) bases.push(pos + 1);
+		for (const base of bases) {
+			const parsed = parseMonthAfterUnit(tokens, base, today);
+			if (parsed.explicit) {
+				return {
+					rule: monthlyRule(interval, parsed.target),
+					next: base + parsed.consumed
+				};
+			}
+		}
+		const consumeFiller = fillerPresent && (interval > 1 || inflected);
+		const base = consumeFiller ? pos + 1 : pos;
+		const fallback = parseMonthAfterUnit(tokens, base, today);
+		return {
+			rule: monthlyRule(interval, fallback.target),
+			next: base + fallback.consumed
+		};
+	}
+
+	if (/^\d{1,2}$/.test(maybeNumber)) {
+		const day = Number(maybeNumber);
+		if (day >= 1 && day <= 31) {
+			return { rule: monthlyRule(1, String(day)), next: j + 1 };
+		}
+	}
+	return null;
+}
+
 // first occurrence of the iso weekday strictly after today
 function nextWeekday(today: Date, weekday: number): Date {
 	const delta = (((weekday - isoWeekday(today)) % 7) + 7) % 7 || 7;
 	return addDays(today, delta);
+}
+
+function makeDate(year: number, month: number, day: number): Date | null {
+	if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+	const date = new Date(year, month - 1, day);
+	if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+		return null;
+	}
+	return date;
 }
 
 function parseDateToken(token: string, today: Date): Date | null {
@@ -137,9 +493,16 @@ function parseDateToken(token: string, today: Date): Date | null {
 	if (TOMORROW.has(token)) return addDays(today, 1);
 	if (NEXT_WEEK.has(token)) return addDays(today, 7);
 	if (NEXT_MONTH.has(token)) return addMonths(today, 1);
-	if (/^\d{4}-\d{2}-\d{2}$/.test(token)) {
-		const date = new Date(`${token}T00:00:00`);
-		return Number.isNaN(date.getTime()) ? null : date;
+	const raw = token.replace(/[,;]+$/, '');
+	const match = /^(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})(?:['’][\p{L}]+|[\p{L}]+)?$/u.exec(raw);
+	if (match) {
+		const value = match[1];
+		if (value.includes('.')) {
+			const [day, month, year] = value.split('.').map(Number);
+			return makeDate(year, month, day);
+		}
+		const [year, month, day] = value.split('-').map(Number);
+		return makeDate(year, month, day);
 	}
 	const weekday = WEEKDAYS.get(token);
 	if (weekday) return nextWeekday(today, weekday);
@@ -204,8 +567,8 @@ function parseInSpan(
 }
 
 // bare "daily" / "weekly" / "monthly" only count as a rule as the last word,
-// so titles like "weekly sync" survive; the "weekly:N" / "monthly:N" storage
-// form is unambiguous and works anywhere
+// so titles like "weekly sync" survive; the storage form (weekly:N etc.) is
+// unambiguous and works anywhere
 function normalizeRule(token: string, today: Date, isLast: boolean): string | null {
 	const bare = RULE_WORDS.get(token);
 	if (bare) {
@@ -214,16 +577,9 @@ function normalizeRule(token: string, today: Date, isLast: boolean): string | nu
 		if (bare === 'weekly') return `weekly:${isoWeekday(today)}`;
 		return `monthly:${today.getDate()}`;
 	}
-	const [kind, arg] = token.split(':');
-	if (kind === 'weekly') {
-		const weekday = WEEKDAYS.get(arg) ?? (/^\d$/.test(arg) ? Number(arg) : 0);
-		if (weekday >= 1 && weekday <= 7) return `weekly:${weekday}`;
-	}
-	if (kind === 'monthly' && /^\d{1,2}$/.test(arg)) {
-		const day = Number(arg);
-		if (day >= 1 && day <= 31) return `monthly:${day}`;
-	}
-	return null;
+	if (!token.includes(':')) return null;
+	const parsed = parseRecurrence(token);
+	return parsed ? serializeRecurrence(parsed) : null;
 }
 
 export function parseQuickAdd(input: string, now: Date = new Date()): ParsedQuickAdd {
@@ -246,6 +602,8 @@ export function parseQuickAdd(input: string, now: Date = new Date()): ParsedQuic
 
 	let due: Date | null = null;
 	let dueExplicit = false;
+	let pendingEnd: Date | null = null;
+	let pendingCount: number | null = null;
 	// reminder time-of-day in minutes; converted to an instant after the scan
 	let timeOfDay: number | null = null;
 	let i = 0;
@@ -290,38 +648,17 @@ export function parseQuickAdd(input: string, now: Date = new Date()): ParsedQuic
 				}
 			}
 			if (EVERY.has(t)) {
-				const weekday = WEEKDAYS.get(next);
-				const unit = UNITS.get(next);
-				if (unit === 'd') {
-					result.recurrenceRule = 'daily';
-					i += 2;
-					continue;
-				}
-				if (unit === 'w') {
-					result.recurrenceRule = `weekly:${isoWeekday(today)}`;
-					i += 2;
-					continue;
-				}
-				if (unit === 'm') {
-					result.recurrenceRule = `monthly:${today.getDate()}`;
-					i += 2;
-					continue;
-				}
-				if (weekday) {
-					result.recurrenceRule = `weekly:${weekday}`;
-					i += 2;
-					continue;
-				}
-				if (/^\d{1,2}$/.test(next) && Number(next) >= 1 && Number(next) <= 31) {
-					result.recurrenceRule = `monthly:${Number(next)}`;
-					i += 2;
+				const every = parseEveryClause(tokens, i, today);
+				if (every) {
+					result.recurrenceRule = every.rule;
+					i = every.next;
 					continue;
 				}
 			}
 			if (END.has(t)) {
 				const end = parseDateToken(next, today);
 				if (end) {
-					result.endDate = isoDate(end);
+					pendingEnd = end;
 					i += 2;
 					continue;
 				}
@@ -348,8 +685,54 @@ export function parseQuickAdd(input: string, now: Date = new Date()): ParsedQuic
 			}
 		}
 
+		// "<N> kez" / "5 times" after a recurrence caps the series length
+		if (result.recurrenceRule && /^\d{1,4}$/.test(t)) {
+			const countWord = i + 1 < tokens.length ? cleanWord(tokens[i + 1]) : '';
+			if (COUNT_UNITS.has(countWord)) {
+				const value = Number(t);
+				if (value >= 1 && value <= 9999) {
+					pendingCount = value;
+					i += 2;
+					if (i < tokens.length && AFTER.has(cleanWord(tokens[i]))) i++;
+					continue;
+				}
+			}
+		}
+
+		// "hafta içi her gün" / "weekdays" / "weekdays every day"
+		const weekdayAll = matchPhrase(tokens, i, WEEKDAY_ALL);
+		if (weekdayAll) {
+			let end = i + weekdayAll.length;
+			if (
+				end + 1 < tokens.length &&
+				EVERY.has(cleanWord(tokens[end])) &&
+				UNITS.get(cleanWord(tokens[end + 1])) === 'd'
+			) {
+				end += 2;
+			}
+			result.recurrenceRule = weeklyRule(1, [1, 2, 3, 4, 5]);
+			i = end;
+			continue;
+		}
+
+		// "ayın son iş günü" / "ayın 3. iş günü" without a leading "her"
+		if (UNITS.get(cleanWord(t)) === 'm') {
+			const monthRule = parseMonthAfterUnit(tokens, i + 1, today);
+			if (monthRule.explicit) {
+				result.recurrenceRule = monthlyRule(1, monthRule.target);
+				i = i + 1 + monthRule.consumed;
+				continue;
+			}
+		}
+
 		const date = parseDateToken(t, today);
 		if (date) {
+			// suffix form: "2026-12-31'e kadar" / "2026-12-31 until"
+			if (i + 1 < tokens.length && END.has(cleanWord(tokens[i + 1]))) {
+				pendingEnd = date;
+				i += 2;
+				continue;
+			}
 			due = date;
 			dueExplicit = true;
 			i += 1;
@@ -418,6 +801,13 @@ export function parseQuickAdd(input: string, now: Date = new Date()): ParsedQuic
 
 	result.title = title.join(' ');
 	if (due) result.dueDate = isoDate(due);
+
+	if (result.recurrenceRule) {
+		if (pendingEnd) result.recurrenceRule += `;until=${isoDate(pendingEnd)}`;
+		if (pendingCount) result.recurrenceRule += `;count=${pendingCount}`;
+	} else if (pendingEnd) {
+		result.endDate = isoDate(pendingEnd);
+	}
 
 	if (timeOfDay !== null) {
 		const day = due ?? today;

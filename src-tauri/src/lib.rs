@@ -8,9 +8,13 @@ mod live;
 #[cfg(target_os = "macos")]
 mod macos_notifications;
 mod migrations;
-// the cli's natural-language parser, shared so agents get the same grammar
+// the cli's natural-language parser and recurrence grammar, shared so agents
+// get the same parsing and labels
 #[path = "../cli/src/quickadd.rs"]
 mod quickadd;
+#[path = "../cli/src/recurrence.rs"]
+#[allow(dead_code)]
+mod recurrence;
 
 use rusqlite::Connection;
 use std::sync::atomic::{AtomicBool, Ordering};

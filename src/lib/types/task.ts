@@ -16,7 +16,8 @@ export type Task = {
 	reminderAt?: string | null;
 	// set once the reminder notification has fired
 	reminderSentAt?: string | null;
-	// daily, weekly:<iso weekday 1-7> or monthly:<day 1-31>
+	// daily[:<n>], weekly[:<n>]:<iso weekdays>, monthly[:<n>]:<day|last-business|business:<k>>
+	// with optional ;until=YYYY-MM-DD and ;count=N end conditions
 	recurrenceRule?: string | null;
 	// the occurrence this task was spawned from
 	recurrenceParentId?: string | null;

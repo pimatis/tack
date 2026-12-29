@@ -1962,6 +1962,31 @@ fn spawn_occurrence(conn: &Connection, parent_id: &str) -> Result<Option<String>
         return Ok(None);
     };
 
+    if let Some(limit) = recurrence::count_limit(&rule) {
+        let total: i64 = conn
+            .query_row(
+                "WITH RECURSIVE ancestors(id) AS (
+                    SELECT id FROM tasks WHERE id = ?1
+                    UNION
+                    SELECT t.recurrence_parent_id FROM tasks t
+                    JOIN ancestors a ON t.id = a.id
+                    WHERE t.recurrence_parent_id IS NOT NULL
+                 ), chain(id) AS (
+                    SELECT id FROM ancestors
+                    UNION
+                    SELECT t.id FROM tasks t JOIN chain c ON t.recurrence_parent_id = c.id
+                 )
+                 SELECT COUNT(*) FROM tasks
+                 WHERE id IN (SELECT id FROM chain) AND deleted_at IS NULL",
+                params![parent_id],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if total >= limit as i64 {
+            return Ok(None);
+        }
+    }
+
     let today = Local::now().date_naive();
     let Some((next_date, delta_days)) = recurrence::next_due(&rule, due_date.as_deref(), today)
     else {
