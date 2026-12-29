@@ -4,6 +4,7 @@
 	import { findAll as findAllProjects } from '$lib/repositories/project.repository';
 	import { findAll as findAllLabels } from '$lib/repositories/label.repository';
 	import { findAll as findAllTemplates } from '$lib/repositories/template.repository';
+	import { findAll as findAllViews } from '$lib/repositories/view.repository';
 	import * as Command from '$lib/components/ui/command/index.js';
 	import * as Collapsible from '$lib/components/ui/collapsible/index.js';
 	import { getShortcutRegistry } from '$lib/shortcuts/index.js';
@@ -32,6 +33,7 @@
 		projects: [],
 		labels: [],
 		templates: [],
+		views: [],
 		trash: []
 	});
 	let results = $state<Record<string, PaletteItem[]>>({});
@@ -60,11 +62,12 @@
 
 	async function loadData() {
 		try {
-			const [tasks, projects, labels, templates, trash] = await Promise.all([
+			const [tasks, projects, labels, templates, views, trash] = await Promise.all([
 				findAllTasks(),
 				findAllProjects(),
 				findAllLabels(),
 				findAllTemplates().catch(() => []),
+				findAllViews().catch(() => []),
 				findTrashed()
 			]);
 			ctx = {
@@ -72,6 +75,7 @@
 				projects,
 				labels,
 				templates,
+				views,
 				trash,
 				refresh: () => void loadData(),
 				resolve: resolveItem
@@ -223,7 +227,7 @@
 	bind:value={highlighted}
 	shouldFilter={false}
 	title="Search"
-	description="Search tasks, templates, projects, filters, themes and settings"
+	description="Search tasks, templates, projects, views, filters, themes and settings"
 	showCloseButton={false}
 	class="top-[12%]! w-[calc(100vw-2rem)]! max-w-[560px]! sm:top-[18%]"
 >

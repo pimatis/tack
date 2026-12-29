@@ -238,6 +238,24 @@ pub fn import(conn: &Connection, json: bool, file_path: &str) -> Result<()> {
         ).map_err(|e| format!("Failed to import subtask: {}", e))?;
     }
 
+    for v in &data.savedViews {
+        conn.execute(
+            "INSERT OR REPLACE INTO saved_views (id, name, filters, view_type, group_by, sort, sort_order, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                get_str(v, "id"),
+                get_str(v, "name"),
+                get_str(v, "filters"),
+                get_opt_str(v, "view_type"),
+                get_opt_str(v, "group_by"),
+                get_opt_str(v, "sort"),
+                get_int(v, "sort_order"),
+                get_str(v, "created_at"),
+            ],
+        )
+        .map_err(|e| format!("Failed to import view: {}", e))?;
+    }
+
     for a in &data.attachments {
         conn.execute(
             "INSERT INTO task_attachments (id, task_id, file_name, file_path, mime_type, file_size, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -297,6 +315,7 @@ pub fn reset(conn: &Connection, json: bool) -> Result<()> {
         "template_subtasks",
         "task_templates",
         "subtasks",
+        "saved_views",
         "tasks",
         "labels",
         "projects",

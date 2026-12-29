@@ -196,8 +196,18 @@ export async function importData(data: ExportData): Promise<void> {
 	for (const v of data.savedViews ?? []) {
 		const row = v as Record<string, unknown>;
 		await db.execute(
-			'INSERT INTO saved_views (id, name, filters, sort_order, created_at) VALUES ($1, $2, $3, $4, $5)',
-			[row.id, row.name, row.filters, row.sort_order ?? 0, row.created_at]
+			`INSERT INTO saved_views (id, name, filters, view_type, group_by, sort, sort_order, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			[
+				row.id,
+				row.name,
+				row.filters,
+				row.view_type ?? null,
+				row.group_by ?? null,
+				row.sort ?? null,
+				row.sort_order ?? 0,
+				row.created_at
+			]
 		);
 	}
 

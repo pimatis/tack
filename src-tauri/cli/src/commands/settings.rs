@@ -49,8 +49,10 @@ fn validate_value(key: &str, value: &str) -> Result<()> {
             }
         }
         "defaultViewMode" => {
-            if !["list", "board", "calendar"].contains(&value) {
-                return Err("defaultViewMode must be: list, board, or calendar".to_string());
+            if !["list", "board", "calendar", "timeline"].contains(&value) {
+                return Err(
+                    "defaultViewMode must be: list, board, calendar, or timeline".to_string(),
+                );
             }
         }
         "defaultStatus" => {

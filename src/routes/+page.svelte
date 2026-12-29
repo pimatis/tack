@@ -75,6 +75,7 @@
 		filteredCount={state.filteredTasks.length}
 		totalCount={state.tasks.length}
 		bind:viewMode={state.viewMode}
+		bind:sort={state.sort}
 	/>
 
 	{#if !state.loading && !state.error && state.tasks.length > 0}
@@ -104,6 +105,7 @@
 				projects={state.projects}
 				labels={state.labels}
 				hasFilters={state.hasFilters}
+				canSaveView={state.hasViewConfig}
 				updatedSinceDays={state.updatedSinceDays}
 				onToggleStatusFilter={(s) => state.toggleStatusFilter(s)}
 				onToggleProjectFilter={(id) => state.toggleProjectFilter(id)}

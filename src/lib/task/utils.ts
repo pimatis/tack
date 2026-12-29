@@ -99,7 +99,8 @@ export function formatDate(value: string) {
 
 export function groupedTasks(
 	tasks: Task[],
-	statusOrderList: TaskStatus[] = statusOrder
+	statusOrderList: TaskStatus[] = statusOrder,
+	manualSort = true
 ): Record<TaskStatus, Task[]> {
 	const groups: Record<TaskStatus, Task[]> = {
 		backlog: [],
@@ -109,8 +110,10 @@ export function groupedTasks(
 		canceled: []
 	};
 	for (const task of tasks) groups[task.status].push(task);
-	for (const status of statusOrderList) {
-		groups[status].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+	if (manualSort) {
+		for (const status of statusOrderList) {
+			groups[status].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+		}
 	}
 	return groups;
 }

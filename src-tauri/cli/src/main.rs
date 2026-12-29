@@ -56,6 +56,11 @@ enum Commands {
         #[command(subcommand)]
         action: TemplateAction,
     },
+    /// Manage saved views (filters plus view type, grouping and sort)
+    View {
+        #[command(subcommand)]
+        action: ViewAction,
+    },
     /// Manage attachments
     Attachment {
         #[command(subcommand)]
@@ -625,6 +630,92 @@ enum TemplateAction {
 }
 
 #[derive(Subcommand)]
+enum ViewAction {
+    /// List saved views
+    List,
+    /// Show one saved view
+    Show {
+        /// View name or id
+        reference: String,
+    },
+    /// Apply a saved view: print its matching tasks in the view's sort order
+    Apply {
+        /// View name or id
+        reference: String,
+        #[arg(long, help = "Max results (default 50)")]
+        limit: Option<i64>,
+    },
+    /// Save or update a saved view
+    Save {
+        /// View name (positional; --name also accepted)
+        #[arg(value_name = "NAME")]
+        view_name: Option<String>,
+        #[arg(long = "name", value_name = "NAME")]
+        name: Option<String>,
+        #[arg(
+            long,
+            alias = "filter",
+            help = "Search query saved with the view, e.g. \"is:open due:week +bug #api !high @claude\""
+        )]
+        query: Option<String>,
+        #[arg(
+            long = "view",
+            alias = "view-type",
+            help = "View type: list, board, calendar, timeline"
+        )]
+        view: Option<String>,
+        #[arg(
+            long = "group",
+            alias = "group-by",
+            help = "Grouping: status, assignee, priority, label"
+        )]
+        group: Option<String>,
+        #[arg(
+            long,
+            help = "Sort: manual, updated, created, priority, due, title or <field>-asc|desc"
+        )]
+        sort: Option<String>,
+        #[arg(long = "sort-dir", alias = "order", help = "Sort direction: asc or desc")]
+        sort_dir: Option<String>,
+        #[arg(
+            long = "status",
+            value_delimiter = ',',
+            help = "Filter by status (repeatable)"
+        )]
+        statuses: Vec<String>,
+        #[arg(
+            long = "project",
+            value_delimiter = ',',
+            help = "Filter by project prefix or name (repeatable)"
+        )]
+        projects: Vec<String>,
+        #[arg(
+            long = "label",
+            value_delimiter = ',',
+            help = "Filter by label name (repeatable)"
+        )]
+        labels: Vec<String>,
+        #[arg(long, help = "Filter by priority: 0-4 or urgent/high/medium/low")]
+        priority: Option<String>,
+        #[arg(long, help = "Only pinned tasks")]
+        pinned: bool,
+        #[arg(long, help = "Due filter: today, upcoming, overdue")]
+        due: Option<String>,
+        #[arg(
+            long = "updated-since",
+            alias = "updated-since-days",
+            help = "Only tasks updated in the last N days"
+        )]
+        updated_since: Option<i64>,
+    },
+    /// Delete a saved view
+    Delete {
+        /// View name or id
+        reference: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum AttachmentAction {
     /// Add a file attachment to a task
     Add {
@@ -1017,6 +1108,51 @@ fn main() {
                 },
             ),
             TemplateAction::Delete { name } => commands::template::delete(&conn, json, &name),
+        },
+        Commands::View { action } => match action {
+            ViewAction::List => commands::view::list(&conn, json),
+            ViewAction::Show { reference } => commands::view::show(&conn, json, &reference),
+            ViewAction::Apply { reference, limit } => {
+                commands::view::apply(&conn, json, &reference, limit.unwrap_or(50))
+            }
+            ViewAction::Save {
+                view_name,
+                name,
+                query,
+                view,
+                group,
+                sort,
+                sort_dir,
+                statuses,
+                projects,
+                labels,
+                priority,
+                pinned,
+                due,
+                updated_since,
+            } => {
+                let name = view_name.or(name).unwrap_or_default();
+                commands::view::save(
+                    &conn,
+                    json,
+                    commands::view::SaveOptions {
+                        name: &name,
+                        query: query.as_deref(),
+                        view: view.as_deref(),
+                        group: group.as_deref(),
+                        sort: sort.as_deref(),
+                        sort_dir: sort_dir.as_deref(),
+                        statuses: &statuses,
+                        projects: &projects,
+                        labels: &labels,
+                        priority: priority.as_deref(),
+                        pinned,
+                        due: due.as_deref(),
+                        updated_since,
+                    },
+                )
+            }
+            ViewAction::Delete { reference } => commands::view::delete(&conn, json, &reference),
         },
         Commands::Attachment { action } => match action {
             AttachmentAction::Add { task, file } => {

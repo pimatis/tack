@@ -80,6 +80,21 @@
 		if (!dragged || dragged.id === targetItem.id || !state.dropPosition || !pageState) return;
 		pageState.reorderViews(reorderArray(savedViews, dragged, targetItem, state.dropPosition));
 	}
+
+	function savedViewIcon(view: SavedView): IconName {
+		switch (view.viewType) {
+			case 'list':
+				return 'list';
+			case 'board':
+				return 'kanban';
+			case 'calendar':
+				return 'calendar';
+			case 'timeline':
+				return 'timeline';
+			default:
+				return 'widget';
+		}
+	}
 	const pinnedCount = $derived(allTasks.filter((t) => t.pinned && !t.deletedAt).length);
 	let pinnedActive = $state(false);
 	let activeFilter = $state<string | null>(null);
@@ -407,7 +422,10 @@
 		const setFilterActive = (event: Event) => {
 			pinnedActive = false;
 			const detail = (event as CustomEvent).detail;
-			if (detail !== undefined) {
+			if (detail && typeof detail === 'object' && 'id' in detail) {
+				// apply-view passes the saved view object; highlight by its id
+				activeFilter = `${event.type}:${detail.id}`;
+			} else if (detail !== undefined) {
 				activeFilter = `${event.type}:${detail}`;
 			} else {
 				activeFilter = event.type;
@@ -1018,7 +1036,11 @@
 												: navIdleClass}"
 											onclick={() => dispatchFilter('apply-view', 'apply-view:' + view.id, view)}
 										>
-											<Icon icon="widget" size={14} class="shrink-0 text-muted-foreground" />
+											<Icon
+												icon={savedViewIcon(view)}
+												size={14}
+												class="shrink-0 text-muted-foreground"
+											/>
 											<span class="truncate">{view.name}</span>
 										</button>
 										<button

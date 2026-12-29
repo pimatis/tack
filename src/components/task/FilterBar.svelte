@@ -18,6 +18,7 @@
 		projects,
 		labels,
 		hasFilters,
+		canSaveView = hasFilters,
 		updatedSinceDays,
 		onToggleStatusFilter,
 		onToggleProjectFilter,
@@ -33,6 +34,7 @@
 		projects: Project[];
 		labels: Label[];
 		hasFilters: boolean;
+		canSaveView?: boolean;
 		updatedSinceDays: number | null;
 		onToggleStatusFilter: (status: TaskStatus) => void;
 		onToggleProjectFilter: (projectId: string) => void;
@@ -96,7 +98,7 @@
 		/>
 		<Input
 			bind:value={searchQuery}
-			placeholder="Search tasks..."
+			placeholder="Search tasks... (is:open due:week +bug #api !high @claude)"
 			class="h-8 w-full rounded-lg border border-input bg-transparent pr-3 pl-8 text-[13px] text-foreground transition-all outline-none placeholder:text-muted-foreground/50 dark:bg-input/30"
 		/>
 		{#if searchQuery}
@@ -286,7 +288,7 @@
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 
-	{#if hasFilters}
+	{#if canSaveView}
 		<Button
 			variant="ghost"
 			size="sm"
@@ -296,6 +298,8 @@
 			<Icon icon="add" size={13} />
 			<span>Save view</span>
 		</Button>
+	{/if}
+	{#if hasFilters}
 		<Button
 			variant="ghost"
 			size="sm"

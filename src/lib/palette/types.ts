@@ -2,6 +2,7 @@ import type { Task, TaskStatus } from '$lib/types/task';
 import type { Project } from '$lib/types/project';
 import type { Label } from '$lib/types/label';
 import type { TaskTemplate } from '$lib/types/template';
+import type { SavedView } from '$lib/types/view';
 import type { IconName } from '$lib/icons';
 
 // data loaded once per palette open, shared by every provider
@@ -10,6 +11,7 @@ export type PaletteContext = {
 	projects: Project[];
 	labels: Label[];
 	templates: TaskTemplate[];
+	views: SavedView[];
 	trash: Task[];
 	// reload ctx after a mutation (sub-actions, restore) without closing
 	refresh?: () => void;

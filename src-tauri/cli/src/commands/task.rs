@@ -37,23 +37,23 @@ fn parse_reminder(value: &str) -> Result<Option<String>> {
 }
 
 // columns shared by `list` and `search`, so both render identically
-struct TaskRow {
-    id: String,
-    number: i32,
-    title: String,
-    status: String,
-    priority: i32,
-    due_date: Option<String>,
-    end_date: Option<String>,
-    pinned: bool,
-    prefix: Option<String>,
-    updated_at: String,
-    created_at: String,
-    recurrence_rule: Option<String>,
-    assignee: Option<String>,
+pub(crate) struct TaskRow {
+    pub(crate) id: String,
+    pub(crate) number: i32,
+    pub(crate) title: String,
+    pub(crate) status: String,
+    pub(crate) priority: i32,
+    pub(crate) due_date: Option<String>,
+    pub(crate) end_date: Option<String>,
+    pub(crate) pinned: bool,
+    pub(crate) prefix: Option<String>,
+    pub(crate) updated_at: String,
+    pub(crate) created_at: String,
+    pub(crate) recurrence_rule: Option<String>,
+    pub(crate) assignee: Option<String>,
 }
 
-fn map_task_row(row: &rusqlite::Row) -> rusqlite::Result<TaskRow> {
+pub(crate) fn map_task_row(row: &rusqlite::Row) -> rusqlite::Result<TaskRow> {
     Ok(TaskRow {
         id: row.get(0)?,
         number: row.get(1)?,
@@ -72,75 +72,82 @@ fn map_task_row(row: &rusqlite::Row) -> rusqlite::Result<TaskRow> {
 }
 
 // issue number as shown in the app: PREFIX-N, or #N without a project
-fn display_number(number: i32, prefix: Option<&str>) -> String {
+pub(crate) fn display_number(number: i32, prefix: Option<&str>) -> String {
     match prefix {
         Some(p) => format!("{}-{}", p, number),
         None => format!("#{}", number),
     }
 }
 
+pub(crate) fn task_row_json(r: &TaskRow) -> serde_json::Value {
+    json!({
+        "id": r.id,
+        "number": r.number,
+        "display_number": display_number(r.number, r.prefix.as_deref()),
+        "title": r.title,
+        "status": r.status,
+        "priority": r.priority,
+        "due_date": r.due_date,
+        "end_date": r.end_date,
+        "pinned": r.pinned,
+        "recurrence_rule": r.recurrence_rule,
+        "assignee": r.assignee,
+        "repeat": r.recurrence_rule.as_deref().and_then(recurrence::label),
+        "project_prefix": r.prefix,
+        "updated_at": r.updated_at,
+        "created_at": r.created_at,
+    })
+}
+
+pub(crate) fn task_rows_json(rows: &[TaskRow]) -> Vec<serde_json::Value> {
+    rows.iter().map(task_row_json).collect()
+}
+
+pub(crate) fn print_task_rows(rows: &[TaskRow]) {
+    let table_rows: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| {
+            vec![
+                r.id.clone(),
+                display_number(r.number, r.prefix.as_deref()),
+                r.title.clone(),
+                status_label(&r.status).to_string(),
+                priority_label(r.priority).to_string(),
+                r.due_date.clone().unwrap_or("-".to_string()),
+                if r.pinned { "yes" } else { "-" }.to_string(),
+                r.recurrence_rule
+                    .as_deref()
+                    .and_then(recurrence::label)
+                    .unwrap_or("-".to_string()),
+                r.assignee.clone().unwrap_or("-".to_string()),
+            ]
+        })
+        .collect();
+    print_table(
+        &[
+            "ID", "NUMBER", "TITLE", "STATUS", "PRIORITY", "DUE DATE", "PINNED", "REPEAT",
+            "ASSIGNEE",
+        ],
+        &table_rows,
+    );
+}
+
 fn render_task_rows(json: bool, rows: &[TaskRow]) -> Result<()> {
     if json {
-        let items: Vec<serde_json::Value> = rows
-            .iter()
-            .map(|r| {
-                json!({
-                    "id": r.id,
-                    "number": r.number,
-                    "display_number": display_number(r.number, r.prefix.as_deref()),
-                    "title": r.title,
-                    "status": r.status,
-                    "priority": r.priority,
-                    "due_date": r.due_date,
-                    "end_date": r.end_date,
-                    "pinned": r.pinned,
-                    "recurrence_rule": r.recurrence_rule,
-                    "assignee": r.assignee,
-                    "repeat": r.recurrence_rule.as_deref().and_then(recurrence::label),
-                    "project_prefix": r.prefix,
-                    "updated_at": r.updated_at,
-                    "created_at": r.created_at,
-                })
-            })
-            .collect();
         println!(
             "{}",
-            serde_json::to_string_pretty(&json!({ "tasks": items })).map_err(|e| e.to_string())?
+            serde_json::to_string_pretty(&json!({ "tasks": task_rows_json(rows) }))
+                .map_err(|e| e.to_string())?
         );
     } else {
-        let table_rows: Vec<Vec<String>> = rows
-            .iter()
-            .map(|r| {
-                vec![
-                    r.id.clone(),
-                    display_number(r.number, r.prefix.as_deref()),
-                    r.title.clone(),
-                    status_label(&r.status).to_string(),
-                    priority_label(r.priority).to_string(),
-                    r.due_date.clone().unwrap_or("-".to_string()),
-                    if r.pinned { "yes" } else { "-" }.to_string(),
-                    r.recurrence_rule
-                        .as_deref()
-                        .and_then(recurrence::label)
-                        .unwrap_or("-".to_string()),
-                    r.assignee.clone().unwrap_or("-".to_string()),
-                ]
-            })
-            .collect();
-        print_table(
-            &[
-                "ID", "NUMBER", "TITLE", "STATUS", "PRIORITY", "DUE DATE", "PINNED", "REPEAT",
-                "ASSIGNEE",
-            ],
-            &table_rows,
-        );
+        print_task_rows(rows);
     }
     Ok(())
 }
 
 // wrap each term as an fts5 phrase so user input is matched literally and
 // cannot inject fts syntax; mirrors the app's toFtsQuery
-fn fts_query(query: &str) -> String {
+pub(crate) fn fts_query(query: &str) -> String {
     query
         .split_whitespace()
         .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
@@ -182,18 +189,149 @@ fn format_estimate(minutes: i64) -> String {
     }
 }
 
-// structured "key:value" tokens pulled out of a search query; the rest stays
-// free text for fts. mirrors src/lib/search/operators.ts
-fn split_search(query: &str) -> (String, Vec<(String, String)>) {
-    const KEYS: [&str; 11] = ["status", "priority", "p", "project", "label", "due", "pinned", "is", "has", "type", "assignee"];
+fn status_alias(value: &str) -> Option<&'static str> {
+    match value {
+        "backlog" => Some("backlog"),
+        "todo" | "open" => Some("todo"),
+        "in_progress" | "in-progress" | "inprogress" | "doing" => Some("in_progress"),
+        "done" => Some("done"),
+        "canceled" | "cancelled" => Some("canceled"),
+        _ => None,
+    }
+}
+
+fn parse_priority(value: &str) -> Option<i32> {
+    match value {
+        "none" | "no" => Some(0),
+        "urgent" => Some(1),
+        "high" => Some(2),
+        "medium" | "normal" => Some(3),
+        "low" => Some(4),
+        _ => {
+            let digit = value.strip_prefix('p').unwrap_or(value);
+            if digit.len() == 1 {
+                return digit
+                    .parse::<i32>()
+                    .ok()
+                    .filter(|n| (0..=4).contains(n));
+            }
+            None
+        }
+    }
+}
+
+fn parse_bool(value: &str) -> Option<bool> {
+    match value {
+        "1" | "true" | "yes" => Some(true),
+        "0" | "false" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn is_iso_date(value: &str) -> bool {
+    value.len() == 10 && chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok()
+}
+
+// structured "key:value" and sigil (+tag #project !priority @assignee) tokens
+// pulled out of a search query; the rest stays free text for fts. mirrors
+// src/lib/search/operators.ts
+pub(crate) fn split_search(query: &str) -> (String, Vec<(String, String)>) {
     let mut text = Vec::new();
     let mut ops = Vec::new();
     for token in query.split_whitespace() {
-        if let Some((key, value)) = token.split_once(':') {
-            let key = key.to_lowercase();
-            if !value.is_empty() && KEYS.contains(&key.as_str()) {
-                ops.push((key, value.to_lowercase()));
+        let lower = token.to_lowercase();
+
+        if let Some(v) = lower.strip_prefix('+') {
+            if !v.is_empty() {
+                ops.push(("label".to_string(), v.to_string()));
                 continue;
+            }
+        }
+        if let Some(v) = lower.strip_prefix('#') {
+            if !v.is_empty() {
+                ops.push(("project".to_string(), v.to_string()));
+                continue;
+            }
+        }
+        if let Some(v) = lower.strip_prefix('@') {
+            if !v.is_empty() {
+                ops.push(("assignee".to_string(), v.to_string()));
+                continue;
+            }
+        }
+        if let Some(v) = lower.strip_prefix('!') {
+            if let Some(n) = parse_priority(v) {
+                ops.push(("priority".to_string(), n.to_string()));
+                continue;
+            }
+        }
+
+        if let Some((key, value)) = lower.split_once(':') {
+            if !value.is_empty() {
+                match key {
+                    "status" => {
+                        if let Some(status) = status_alias(value) {
+                            ops.push(("status".to_string(), status.to_string()));
+                            continue;
+                        }
+                    }
+                    "is" => {
+                        if let Some(status) = status_alias(value) {
+                            ops.push(("status".to_string(), status.to_string()));
+                            continue;
+                        }
+                        if ["blocked", "unblocked", "pinned", "unpinned"].contains(&value) {
+                            ops.push(("is".to_string(), value.to_string()));
+                            continue;
+                        }
+                    }
+                    "priority" | "p" => {
+                        if let Some(n) = parse_priority(value) {
+                            ops.push(("priority".to_string(), n.to_string()));
+                            continue;
+                        }
+                    }
+                    "project" => {
+                        ops.push(("project".to_string(), value.to_string()));
+                        continue;
+                    }
+                    "label" | "tag" => {
+                        ops.push(("label".to_string(), value.to_string()));
+                        continue;
+                    }
+                    "assignee" => {
+                        ops.push(("assignee".to_string(), value.to_string()));
+                        continue;
+                    }
+                    "due" => {
+                        if ["today", "tomorrow", "week", "month", "overdue", "none"]
+                            .contains(&value)
+                            || is_iso_date(value)
+                        {
+                            ops.push(("due".to_string(), value.to_string()));
+                            continue;
+                        }
+                    }
+                    "has" => {
+                        if value == "parent" {
+                            ops.push(("has".to_string(), value.to_string()));
+                            continue;
+                        }
+                    }
+                    "type" => {
+                        if value == "subtask" || value == "toplevel" {
+                            ops.push(("type".to_string(), value.to_string()));
+                            continue;
+                        }
+                    }
+                    "pinned" => {
+                        if let Some(b) = parse_bool(value) {
+                            ops.push(("pinned".to_string(), if b { "true" } else { "false" }.to_string()));
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         text.push(token.to_string());
@@ -201,33 +339,24 @@ fn split_search(query: &str) -> (String, Vec<(String, String)>) {
     (text.join(" "), ops)
 }
 
+fn push_status(sql: &mut String, args: &mut Vec<String>, status: &str) {
+    let status = status_alias(status).unwrap_or(status);
+    sql.push_str(" AND t.status = ?");
+    args.push(status.to_string());
+}
+
 // turn the extracted operators into sql conditions + args against alias t/p
-fn search_op_sql(ops: &[(String, String)]) -> (String, Vec<String>) {
+pub(crate) fn search_op_sql(ops: &[(String, String)]) -> (String, Vec<String>) {
     let mut sql = String::new();
     let mut args: Vec<String> = Vec::new();
     for (key, value) in ops {
         match key.as_str() {
-            "status" => {
-                let status = match value.as_str() {
-                    "inprogress" | "in-progress" | "doing" => "in_progress",
-                    "cancelled" => "canceled",
-                    "open" => "todo",
-                    s => s,
-                };
-                sql.push_str(" AND t.status = ?");
-                args.push(status.to_string());
-            }
+            "status" => push_status(&mut sql, &mut args, value),
             "priority" | "p" => {
-                let n = match value.as_str() {
-                    "none" | "no" => 0,
-                    "urgent" => 1,
-                    "high" => 2,
-                    "medium" => 3,
-                    "low" => 4,
-                    s => s.parse().unwrap_or(-1),
-                };
-                sql.push_str(" AND t.priority = ?");
-                args.push(n.to_string());
+                if let Some(n) = parse_priority(value).or_else(|| value.parse::<i32>().ok()) {
+                    sql.push_str(" AND t.priority = ?");
+                    args.push(n.to_string());
+                }
             }
             "project" => {
                 if value == "none" || value == "inbox" {
@@ -240,28 +369,62 @@ fn search_op_sql(ops: &[(String, String)]) -> (String, Vec<String>) {
             }
             "label" => {
                 sql.push_str(
-                    " AND EXISTS (SELECT 1 FROM task_labels tl JOIN labels l ON l.id = tl.label_id WHERE tl.task_id = t.id AND l.name = ? COLLATE NOCASE)",
+                    " AND EXISTS (SELECT 1 FROM task_labels tl JOIN labels l ON l.id = tl.label_id WHERE tl.task_id = t.id AND (l.name = ? COLLATE NOCASE OR l.name = ? COLLATE NOCASE))",
                 );
                 args.push(value.clone());
+                args.push(value.replace('-', " "));
             }
-            "due" => match value.as_str() {
-                "today" => sql.push_str(" AND t.due_date = date('now', 'localtime')"),
-                "tomorrow" => {
-                    sql.push_str(" AND t.due_date = date('now', 'localtime', '+1 day')")
+            "due" => {
+                let today = "date('now', 'localtime')";
+                match value.as_str() {
+                    "today" => sql.push_str(&format!(
+                        " AND ((t.due_date IS NOT NULL AND t.end_date IS NOT NULL AND t.due_date <= {today} AND t.end_date >= {today}) OR t.due_date = {today} OR t.end_date = {today})"
+                    )),
+                    "tomorrow" => {
+                        let day = "date('now', 'localtime', '+1 day')";
+                        sql.push_str(&format!(
+                            " AND ((t.due_date IS NOT NULL AND t.end_date IS NOT NULL AND t.due_date <= {day} AND t.end_date >= {day}) OR t.due_date = {day} OR t.end_date = {day})"
+                        ))
+                    }
+                    "week" | "month" => {
+                        let span = if value == "week" {
+                            "+7 days"
+                        } else {
+                            "+30 days"
+                        };
+                        let end = format!("date('now', 'localtime', '{span}')");
+                        sql.push_str(&format!(
+                            " AND (t.due_date BETWEEN {today} AND {end} OR t.end_date BETWEEN {today} AND {end} OR (t.due_date IS NOT NULL AND t.end_date IS NOT NULL AND t.due_date <= {today} AND t.end_date >= {today}))"
+                        ));
+                    }
+                    "overdue" => sql.push_str(&format!(
+                        " AND ((t.due_date IS NOT NULL AND t.due_date < {today}) OR (t.end_date IS NOT NULL AND t.end_date < {today}))"
+                    )),
+                    "none" => sql.push_str(" AND t.due_date IS NULL AND t.end_date IS NULL"),
+                    _ if is_iso_date(value) => {
+                        sql.push_str(
+                            " AND ((t.due_date IS NOT NULL AND t.end_date IS NOT NULL AND t.due_date <= ? AND t.end_date >= ?) OR t.due_date = ? OR t.end_date = ?)",
+                        );
+                        for _ in 0..4 {
+                            args.push(value.clone());
+                        }
+                    }
+                    _ => {}
                 }
-                "week" => sql.push_str(
-                    " AND t.due_date BETWEEN date('now', 'localtime') AND date('now', 'localtime', '+7 days')",
-                ),
-                "overdue" => sql.push_str(" AND t.due_date < date('now', 'localtime')"),
-                "none" => sql.push_str(" AND t.due_date IS NULL AND t.end_date IS NULL"),
-                _ => {}
-            },
+            }
             "is" => {
-                let exists = "SELECT 1 FROM task_relations r JOIN tasks b ON b.id = r.task_id WHERE r.related_task_id = t.id AND r.type = 'blocks' AND b.status NOT IN ('done', 'canceled') AND b.deleted_at IS NULL";
-                if value == "blocked" {
+                if let Some(status) = status_alias(value) {
+                    push_status(&mut sql, &mut args, status);
+                } else if value == "blocked" {
+                    let exists = "SELECT 1 FROM task_relations r JOIN tasks b ON b.id = r.task_id WHERE r.related_task_id = t.id AND r.type = 'blocks' AND b.status NOT IN ('done', 'canceled') AND b.deleted_at IS NULL";
                     sql.push_str(&format!(" AND EXISTS ({})", exists));
                 } else if value == "unblocked" {
+                    let exists = "SELECT 1 FROM task_relations r JOIN tasks b ON b.id = r.task_id WHERE r.related_task_id = t.id AND r.type = 'blocks' AND b.status NOT IN ('done', 'canceled') AND b.deleted_at IS NULL";
                     sql.push_str(&format!(" AND NOT EXISTS ({})", exists));
+                } else if value == "pinned" {
+                    sql.push_str(" AND t.pinned = 1");
+                } else if value == "unpinned" {
+                    sql.push_str(" AND t.pinned = 0");
                 }
             }
             "has" => {
@@ -282,7 +445,7 @@ fn search_op_sql(ops: &[(String, String)]) -> (String, Vec<String>) {
                 }
             }
             "assignee" => {
-                if value == "none" {
+                if value == "none" || value == "unassigned" {
                     sql.push_str(" AND t.assignee IS NULL");
                 } else {
                     sql.push_str(" AND t.assignee = ? COLLATE NOCASE");
@@ -2880,4 +3043,73 @@ pub fn today(conn: &Connection, json: bool) -> Result<()> {
         .filter_map(|r| r.ok())
         .collect();
     render_task_rows(json, &rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_search_parses_sigil_and_keyword_operators() {
+        let (text, ops) = split_search("is:open due:week +bug #api !high @claude login crash");
+        assert_eq!(text, "login crash");
+        let has = |k: &str, v: &str| ops.iter().any(|(key, value)| key == k && value == v);
+        assert!(has("status", "todo"));
+        assert!(has("due", "week"));
+        assert!(has("label", "bug"));
+        assert!(has("project", "api"));
+        assert!(has("priority", "2"));
+        assert!(has("assignee", "claude"));
+    }
+
+    #[test]
+    fn split_search_supports_date_windows_statuses_and_priorities() {
+        let (text, ops) = split_search(
+            "is:in_progress due:month due:2026-12-31 !urgent !p4 priority:medium status:open",
+        );
+        assert_eq!(text, "");
+        let has = |k: &str, v: &str| ops.iter().any(|(key, value)| key == k && value == v);
+        assert!(has("status", "in_progress"));
+        assert!(has("status", "todo"));
+        assert!(has("due", "month"));
+        assert!(has("due", "2026-12-31"));
+        assert!(has("priority", "1"));
+        assert!(has("priority", "4"));
+        assert!(has("priority", "3"));
+    }
+
+    #[test]
+    fn split_search_keeps_unknown_tokens_as_text() {
+        let (text, ops) = split_search("due:nope !nope foo:bar 10:30 hello");
+        assert_eq!(text, "due:nope !nope foo:bar 10:30 hello");
+        assert!(ops.is_empty());
+    }
+
+    #[test]
+    fn split_search_handles_assignee_special_values_and_links() {
+        let (text, ops) = split_search("@none is:blocked is:pinned assignee:claude");
+        assert_eq!(text, "");
+        let has = |k: &str, v: &str| ops.iter().any(|(key, value)| key == k && value == v);
+        assert!(has("assignee", "none"));
+        assert!(has("is", "blocked"));
+        assert!(has("is", "pinned"));
+        assert!(has("assignee", "claude"));
+    }
+
+    #[test]
+    fn search_op_sql_builds_expected_conditions_and_args() {
+        let (text, ops) = split_search("is:open due:2026-12-31 +bug #api !high @claude");
+        assert_eq!(text, "");
+        let (sql, args) = search_op_sql(&ops);
+        assert!(sql.contains("t.status = ?"));
+        assert!(sql.contains("t.priority = ?"));
+        assert!(sql.contains("p.prefix = ?"));
+        assert!(sql.contains("l.name = ?"));
+        assert!(sql.contains("t.due_date <= ?"));
+        assert!(sql.contains("t.assignee = ?"));
+        assert!(args.iter().any(|a| a == "todo"));
+        assert!(args.iter().any(|a| a == "2"));
+        assert!(args.iter().any(|a| a == "2026-12-31"));
+        assert!(args.iter().any(|a| a == "claude"));
+    }
 }

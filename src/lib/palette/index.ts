@@ -7,6 +7,7 @@ import { trashProvider } from './providers/trash';
 import { projectsProvider } from './providers/projects';
 import { labelsProvider } from './providers/labels';
 import { filtersProvider } from './providers/filters';
+import { viewsProvider } from './providers/views';
 import { themesProvider } from './providers/themes';
 import { navigationProvider } from './providers/navigation';
 
@@ -19,6 +20,7 @@ export const paletteProviders: PaletteProvider[] = [
 	trashProvider,
 	projectsProvider,
 	labelsProvider,
+	viewsProvider,
 	filtersProvider,
 	themesProvider,
 	navigationProvider

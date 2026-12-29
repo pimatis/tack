@@ -67,6 +67,13 @@ function buildItems(): PaletteItem[] {
 			icon: 'calendar',
 			keywords: 'view layout calendar schedule switch',
 			run: () => goHomeThenDispatch('set-view', 'calendar')
+		},
+		{
+			id: 'view-timeline',
+			label: 'Timeline view',
+			icon: 'timeline',
+			keywords: 'view layout timeline gantt schedule switch',
+			run: () => goHomeThenDispatch('set-view', 'timeline')
 		}
 	];
 }

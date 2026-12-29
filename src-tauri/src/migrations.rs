@@ -127,6 +127,11 @@ pub(crate) fn run_migrations(conn: &Connection) -> Result<(), String> {
             "create_task_templates",
             include_str!("../migrations/027_task_templates.sql"),
         ),
+        (
+            28,
+            "add_saved_view_settings",
+            include_str!("../migrations/028_saved_view_settings.sql"),
+        ),
     ];
     let known: std::collections::HashSet<i64> =
         migrations.iter().map(|(v, _, _)| *v as i64).collect();

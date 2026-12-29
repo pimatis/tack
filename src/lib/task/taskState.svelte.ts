@@ -30,7 +30,7 @@ import {
 	rename as renameViewDb,
 	reorder as reorderViewsDb
 } from '$lib/repositories/view.repository';
-import type { SavedView, ViewFilters } from '$lib/types/view';
+import type { SavedView, ViewFilters, ViewSort } from '$lib/types/view';
 import { getShortcutRegistry } from '$lib/shortcuts/index.js';
 import { sortableItem, dropZone, useDndActive, type DragDropState } from '$lib/dnd';
 import type { Project } from '$lib/types/project';
@@ -39,6 +39,8 @@ import type { Label } from '$lib/types/label';
 import type { Settings } from '$lib/types/settings';
 import { statusOrder } from './constants';
 import { isTypingTarget, groupedTasks as computeGroups } from './utils';
+import { sortTasks } from './sort';
+import { addDaysIso, isoDate } from './recurrence';
 
 // persist collapsed status accordions across page reloads
 const COLLAPSED_KEY = 'tack-collapsed-statuses';
@@ -75,6 +77,39 @@ function dateRange(t: Task): { start: Date | null; end: Date | null } {
 		start: t.dueDate ? new Date(t.dueDate + 'T00:00:00') : null,
 		end: t.endDate ? new Date(t.endDate + 'T00:00:00') : null
 	};
+}
+
+// whether the task's due/end span lands on the given ISO date. a task with
+// only one date matches that exact day; a two-sided span covers every day in
+// between
+function taskCoversDate(t: Task, date: string): boolean {
+	if (t.dueDate && t.endDate) {
+		const [lo, hi] = t.dueDate <= t.endDate ? [t.dueDate, t.endDate] : [t.endDate, t.dueDate];
+		return lo <= date && hi >= date;
+	}
+	if (t.dueDate) return t.dueDate === date;
+	if (t.endDate) return t.endDate === date;
+	return false;
+}
+
+function taskInDateWindow(t: Task, start: string, end: string): boolean {
+	if (t.dueDate && t.dueDate >= start && t.dueDate <= end) return true;
+	if (t.endDate && t.endDate >= start && t.endDate <= end) return true;
+	return taskCoversDate(t, start);
+}
+
+function matchesDueOperator(t: Task, due: string): boolean {
+	if (due === 'none') return !t.dueDate && !t.endDate;
+	const today = isoDate(new Date());
+	if (due === 'overdue') {
+		return (!!t.dueDate && t.dueDate < today) || (!!t.endDate && t.endDate < today);
+	}
+	if (due === 'today') return taskCoversDate(t, today);
+	if (due === 'tomorrow') return taskCoversDate(t, addDaysIso(today, 1));
+	if (due === 'week') return taskInDateWindow(t, today, addDaysIso(today, 7));
+	if (due === 'month') return taskInDateWindow(t, today, addDaysIso(today, 30));
+	if (/^\d{4}-\d{2}-\d{2}$/.test(due)) return taskCoversDate(t, due);
+	return true;
 }
 
 export { sortableItem, dropZone, useDndActive };
@@ -114,6 +149,7 @@ export class TaskPageState {
 	collapsedStatuses = $state<Set<TaskStatus>>(loadCollapsed());
 	viewMode = $state<'list' | 'board' | 'calendar' | 'timeline'>(getSettings().defaultViewMode);
 	boardGroupBy = $state<BoardGroupBy>(loadBoardGroup());
+	sort = $state<ViewSort>('manual');
 	appSettings = $state<Settings>(getSettings());
 	pinnedFilter = $state(false);
 	todayFilter = $state(false);
@@ -126,6 +162,14 @@ export class TaskPageState {
 		this.searchQuery.trim().length > 0 ||
 			this.statusFilters.size + this.projectFilters.size + this.labelFilters.size > 0 ||
 			this.updatedSinceDays !== null
+	);
+	// save-view is offered whenever filters or any view setting differs from
+	// the default empty list view
+	hasViewConfig = $derived(
+		this.hasFilters ||
+			this.sort !== 'manual' ||
+			this.boardGroupBy !== 'status' ||
+			this.viewMode !== 'list'
 	);
 	selectedCount = $derived(this.selectedIds.size);
 	hasSelection = $derived(this.selectedCount > 0);
@@ -222,53 +266,32 @@ export class TaskPageState {
 			}
 			if (ops.labelNames.length > 0) {
 				const labelIds = new Set(
-					this.labels.filter((l) => ops.labelNames.includes(l.name.toLowerCase())).map((l) => l.id)
+					this.labels
+						.filter((l) => {
+							const name = l.name.toLowerCase();
+							return (
+								ops.labelNames.includes(name) ||
+								ops.labelNames.includes(name.replace(/\s+/g, '-')) ||
+								ops.labelNames.includes(name.replace(/\s+/g, ''))
+							);
+						})
+						.map((l) => l.id)
 				);
 				result = result.filter((t) => (t.labelIds ?? []).some((id) => labelIds.has(id)));
+			}
+			if (ops.assignees.length > 0) {
+				const wantsNone = ops.assignees.some((a) => a === 'none' || a === 'unassigned');
+				const names = new Set(ops.assignees.filter((a) => a !== 'none' && a !== 'unassigned'));
+				result = result.filter((t) => {
+					if (!t.assignee) return wantsNone;
+					return names.has(t.assignee.toLowerCase());
+				});
 			}
 			if (ops.pinned !== null) result = result.filter((t) => !!t.pinned === ops.pinned);
 			if (ops.blocked !== null) result = result.filter((t) => !!t.blocked === ops.blocked);
 			if (ops.hasParent) result = result.filter((t) => !!t.parentId);
 			if (ops.subtask !== null) result = result.filter((t) => !!t.parentId === ops.subtask);
-			if (ops.due) {
-				const now = new Date();
-				now.setHours(0, 0, 0, 0);
-				result = result.filter((t) => {
-					if (t.status === 'done' || t.status === 'canceled') return false;
-					const { start, end } = dateRange(t);
-					if (ops.due === 'none') return !start && !end;
-					if (!start && !end) return false;
-					if (ops.due === 'overdue')
-						return (
-							(!!start && start.getTime() < now.getTime()) ||
-							(!!end && end.getTime() < now.getTime())
-						);
-					if (ops.due === 'today')
-						return (
-							(!start || start.getTime() <= now.getTime()) &&
-							(!end || end.getTime() >= now.getTime())
-						);
-					if (ops.due === 'tomorrow') {
-						const tomorrow = new Date(now);
-						tomorrow.setDate(now.getDate() + 1);
-						const dayAfter = new Date(now);
-						dayAfter.setDate(now.getDate() + 2);
-						return (
-							(!!start &&
-								start.getTime() >= tomorrow.getTime() &&
-								start.getTime() < dayAfter.getTime()) ||
-							(!!end && end.getTime() >= tomorrow.getTime() && end.getTime() < dayAfter.getTime())
-						);
-					}
-					// week: either end of the span within the next 7 days
-					const week = new Date(now);
-					week.setDate(now.getDate() + 7);
-					return (
-						(!!start && start.getTime() > now.getTime() && start.getTime() <= week.getTime()) ||
-						(!!end && end.getTime() > now.getTime() && end.getTime() <= week.getTime())
-					);
-				});
-			}
+			if (ops.due) result = result.filter((t) => matchesDueOperator(t, ops.due!));
 		}
 		if (this.statusFilters.size > 0)
 			result = result.filter((t) => this.statusFilters.has(t.status));
@@ -277,10 +300,10 @@ export class TaskPageState {
 		if (this.labelFilters.size > 0)
 			result = result.filter((t) => (t.labelIds ?? []).some((id) => this.labelFilters.has(id)));
 
-		return result;
+		return sortTasks(result, this.sort);
 	});
 
-	groupedTasks = $derived(computeGroups(this.filteredTasks, statusOrder));
+	groupedTasks = $derived(computeGroups(this.filteredTasks, statusOrder, this.sort === 'manual'));
 
 	// filters
 	toggleStatusFilter(status: TaskStatus) {
@@ -538,7 +561,9 @@ export class TaskPageState {
 		this.editDialogOpen = true;
 	}
 
-	// apply a saved view's filter snapshot
+	// apply a saved view's filter snapshot and, when the row carries them,
+	// its view type, grouping and sort; legacy rows only have filters and
+	// leave the current view settings untouched
 	applyView(view: SavedView) {
 		const f = view.filters;
 		this.statusFilters = new Set(f.statuses ?? []);
@@ -550,7 +575,10 @@ export class TaskPageState {
 		this.upcomingFilter = f.due === 'upcoming';
 		this.overdueFilter = f.due === 'overdue';
 		this.updatedSinceDays = f.updatedSinceDays ?? null;
-		this.searchQuery = '';
+		this.searchQuery = f.query ?? '';
+		if (view.viewType) this.viewMode = view.viewType;
+		if (view.groupBy) this.boardGroupBy = view.groupBy;
+		if (view.sort) this.sort = view.sort;
 	}
 
 	// the filter snapshot a saved view would restore right now
@@ -567,14 +595,19 @@ export class TaskPageState {
 				: this.overdueFilter
 					? 'overdue'
 					: null,
-		updatedSinceDays: this.updatedSinceDays
+		updatedSinceDays: this.updatedSinceDays,
+		...(this.searchQuery.trim() ? { query: this.searchQuery.trim() } : {})
 	});
 
 	async saveCurrentView(name: string) {
 		const trimmed = name.trim();
 		if (!trimmed) return;
 		try {
-			const view = await createView(trimmed, this.currentViewFilters);
+			const view = await createView(trimmed, this.currentViewFilters, {
+				viewType: this.viewMode,
+				groupBy: this.boardGroupBy,
+				sort: this.sort
+			});
 			this.savedViews = [...this.savedViews, view];
 			toast.success(`View "${trimmed}" saved`);
 		} catch {
